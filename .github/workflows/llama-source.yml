@@ -112,7 +112,9 @@ jobs:
           cargo test -p wipemark-llama-sys -p wipemark-llama -p wipemark-engine \
             --features wipemark-engine/llama-native --locked -- --nocapture 2>&1 | tee test.log
           grep -q "the_archive_bindings_are_the_ones_bindgen_generates ... ok" test.log
-          grep "^bindings: " test.log
+          # Not anchored: the tests run in parallel, so the test's stderr
+          # line can land glued to another test's "... ok" (run 46450457285).
+          grep -o "bindings: .*" test.log
 
       - name: ggml devices (source)
         env:
