@@ -635,16 +635,22 @@ async fn what_cannot_run_is_refused_before_a_process_starts() {
         Err(EngineError::Unavailable(Unavailable::NoSuchFile { .. }))
     ));
 
-    // No engine program.
+    // No engine program. An absolute path on every platform: on Windows
+    // `/nonexistent/strata` has no drive, so it is not absolute there and
+    // resolves against the run configuration's drive.
+    let absent = std::env::temp_dir()
+        .join(format!("wipemark-no-strata-{}", std::process::id()))
+        .join("strata");
+    assert!(!absent.exists());
     let rig = Rig::with(
         "no-exe",
         "answer",
         "Hello",
-        BTreeMap::from([("exe", json!("/nonexistent/strata"))]),
+        BTreeMap::from([("exe", json!(absent.to_str().unwrap()))]),
     );
     match rig.engine().warmup().await {
         Err(EngineError::Unavailable(Unavailable::NoSuchFile { path })) => {
-            assert_eq!(path, Path::new("/nonexistent/strata"));
+            assert_eq!(path, absent);
         }
         other => panic!("a missing program, got {other:?}"),
     }
