@@ -267,7 +267,7 @@ fn a_step_whose_words_only_moved_is_refused() {
 
 /// Every guard `guards_for` builds is named in the rules the queue's
 /// fingerprint hashes, in its order (D861): a chunk with a construct and a
-/// context faces all ten.
+/// context faces all twelve.
 #[test]
 fn every_guard_a_candidate_faces_is_in_the_rules() {
     let source = "A first paragraph, the context of the next.\n\nSee [the guide](https://example.com/guide) before you start.\n";
@@ -287,5 +287,11 @@ fn every_guard_a_candidate_faces_is_in_the_rules() {
         .iter()
         .map(|g| g.name())
         .collect();
-    assert_eq!(first, &wipemark_pipeline::select::RULES.guards[..8]);
+    let without: Vec<&str> = wipemark_pipeline::select::RULES
+        .guards
+        .iter()
+        .copied()
+        .filter(|name| !["pairs", "context-echo"].contains(name))
+        .collect();
+    assert_eq!(first, without);
 }

@@ -1,12 +1,16 @@
 //! What is taken off a model's answer before it is judged (D67).
 //!
 //! Only what is unambiguous, and only what the input did not itself
-//! contain: a `<think>…</think>` block, the assembler's markers, and *one*
-//! outer code fence or *one* outer quotation pair. A preface — "Here is the
+//! contain: a `<think>…</think>` block, the assembler's markers, *one* pair
+//! of marker-shaped lines a model made up around its whole answer
+//! (`[[[BEGIN REWRITE]]]` … `[[[END REWRITE]]]`, D874), and *one* outer
+//! code fence or *one* outer quotation pair. A preface — "Here is the
 //! rewritten text:" — is **never** cut: cutting a sentence by a pattern is
 //! a content edit that can be wrong, so the candidate is judged as it came
-//! and the bench measures what that costs (E4-5). Everything taken off is
-//! listed in [`Cleaned::stripped`] for the report.
+//! and the bench measures what that costs (E4-5) — and so is a made-up
+//! marker that is not one wrapper around the whole answer, which the guard
+//! `markers` then refuses. Everything taken off is listed in
+//! [`Cleaned::stripped`] for the report.
 //!
 //! Edge whitespace follows the input: the answer is trimmed and the
 //! input's own leading and trailing whitespace put back, because layout at
@@ -29,6 +33,10 @@ pub enum Stripped {
     Think,
     /// A marker, as many times as it was there.
     Marker { marker: Marker, count: u32 },
+    /// Two lines shaped like the markers but not among them —
+    /// `[[[BEGIN REWRITE]]]` … `[[[END REWRITE]]]` — the first and the last
+    /// line of the answer, around it whole (D874).
+    InventedMarkers,
     /// One outer code fence.
     Fence,
     /// One outer quotation pair.
@@ -68,13 +76,27 @@ pub fn clean_response(raw: &str, input: &str) -> Cleaned {
             }),
     );
 
+    // A made-up wrapper may sit outside a fence or inside one: it is looked
+    // for on both sides of it, and taken off once.
     let mut core = text.trim();
+    let mut unmarked = false;
+    if let Some(inner) = unmark(core, input) {
+        stripped.push(Stripped::InventedMarkers);
+        core = inner.trim();
+        unmarked = true;
+    }
     if let Some(inner) = unfence(core, input) {
         stripped.push(Stripped::Fence);
         core = inner;
     } else if let Some((inner, open, close)) = unquote(core, input) {
         stripped.push(Stripped::Quotes { open, close });
         core = inner;
+    }
+    if !unmarked {
+        if let Some(inner) = unmark(core.trim(), input) {
+            stripped.push(Stripped::InventedMarkers);
+            core = inner;
+        }
     }
 
     let (lead, trail) = edges(input);
@@ -126,6 +148,46 @@ fn strip_markers(text: &str, markers: &[Marker]) -> (String, Vec<u32>) {
         kept.push_str(&line);
     }
     (kept, counts)
+}
+
+/// The longest a made-up marker's words may be, in characters.
+const MARKER_WORDS_CHARS: usize = 64;
+
+/// Whether `line` is shaped like the assembler's markers: `[[[`, a few
+/// words with no bracket among them, `]]]` — `[[[BEGIN REWRITE]]]`,
+/// `[[[/TEXT]]]`, `[[[ END ]]]`.
+fn is_marker_line(line: &str) -> bool {
+    let Some(words) = line
+        .trim()
+        .strip_prefix("[[[")
+        .and_then(|rest| rest.strip_suffix("]]]"))
+    else {
+        return false;
+    };
+    let words = words.trim();
+    !words.is_empty() && words.chars().count() <= MARKER_WORDS_CHARS && !words.contains(['[', ']'])
+}
+
+/// The inside of one pair of marker-shaped lines around `core` (D874) —
+/// a wrapper a model made up after the assembler's own: the first line
+/// and the last are each one, at least one line lies between them, and no
+/// line between them is one. Never when the input holds a run of `[[[` or
+/// `]]]` (preparing a text protects them, so a chunk holds none).
+///
+/// A marker-shaped line anywhere else is left where it is, as a preface
+/// is: the guard `markers` refuses the candidate, and a candidate that
+/// failed is never used.
+fn unmark<'a>(core: &'a str, input: &str) -> Option<&'a str> {
+    if input.contains("[[[") || input.contains("]]]") {
+        return None;
+    }
+    let (opening, rest) = core.split_once('\n')?;
+    let (body, closing) = rest.rsplit_once('\n')?;
+    let wrapper = is_marker_line(opening)
+        && is_marker_line(closing)
+        && !body.trim().is_empty()
+        && !body.lines().any(is_marker_line);
+    wrapper.then_some(body)
 }
 
 fn is_fence_line(line: &str) -> bool {
@@ -249,6 +311,63 @@ mod tests {
                 count: 2
             }]
         );
+    }
+
+    /// D874: a model that was sent `[[[BEGIN TEXT]]]` … `[[[END TEXT]]]`
+    /// may answer inside a pair of its own words. Around the whole answer
+    /// the pair is as unambiguous as the assembler's own.
+    #[test]
+    fn clean_strips_an_invented_marker_pair_around_the_whole_answer() {
+        for raw in [
+            "[[[BEGIN REWRITE]]]\nNew text.\n[[[END REWRITE]]]",
+            "[[[REWRITE]]]\nNew text.\nSecond line.\n[[[/REWRITE]]]\n",
+            "  [[[ BEGIN ANSWER ]]]  \n\nNew text.\n\n[[[ END ANSWER ]]]",
+        ] {
+            let cleaned = clean(raw);
+            assert!(cleaned.text.starts_with("New text."), "{raw:?}");
+            assert!(!cleaned.text.contains("[["), "{raw:?}");
+            assert_eq!(cleaned.stripped, vec![Stripped::InventedMarkers], "{raw:?}");
+        }
+        // Inside a fence, or around one: taken off once, with the fence.
+        for raw in [
+            "```\n[[[BEGIN REWRITE]]]\nNew text.\n[[[END REWRITE]]]\n```",
+            "[[[BEGIN REWRITE]]]\n```\nNew text.\n```\n[[[END REWRITE]]]",
+        ] {
+            let cleaned = clean(raw);
+            assert_eq!(cleaned.text, "New text.", "{raw:?}");
+            assert_eq!(cleaned.stripped.len(), 2, "{raw:?}");
+            assert!(cleaned.stripped.contains(&Stripped::InventedMarkers));
+            assert!(cleaned.stripped.contains(&Stripped::Fence));
+        }
+    }
+
+    /// A marker-shaped line that is not one wrapper around the whole answer
+    /// is left for the guard `markers` to refuse: alone, after a preface,
+    /// two blocks, a pair around nothing, or brackets of another shape.
+    #[test]
+    fn clean_keeps_marker_lines_that_are_not_one_wrapper() {
+        for raw in [
+            "[[[BEGIN REWRITE]]]\nNew text.",
+            "New text.\n[[[END REWRITE]]]",
+            "Here it is:\n[[[BEGIN REWRITE]]]\nNew text.\n[[[END REWRITE]]]",
+            "[[[A]]]\nNew text.\n[[[B]]]\n[[[C]]]\nMore.\n[[[D]]]",
+            "[[[BEGIN REWRITE]]]\n\n[[[END REWRITE]]]",
+            "[[[BEGIN REWRITE]]] New text. [[[END REWRITE]]]",
+            "[[[[BEGIN]]]]\nNew text.\n[[[[END]]]]",
+            "[[BEGIN]]\nNew text.\n[[END]]",
+        ] {
+            let cleaned = clean(raw);
+            assert_eq!(cleaned.text, raw.trim(), "{raw:?}");
+            assert!(cleaned.stripped.is_empty(), "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn clean_keeps_an_invented_pair_when_the_input_had_a_marker_shape() {
+        let raw = "[[[BEGIN REWRITE]]]\nNew text with ]]] in it.\n[[[END REWRITE]]]";
+        let cleaned = clean_response(raw, "Old text with ]]] in it.");
+        assert_eq!(cleaned.text, raw);
+        assert!(cleaned.stripped.is_empty());
     }
 
     #[test]

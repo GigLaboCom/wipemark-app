@@ -2124,7 +2124,7 @@ not-rewritten-every = { $reason ->
         [empty] every answer from the engine was empty
         [engine] the engine failed on every request
         [truncated] every answer was cut off at its length limit
-        [guard] a check refused every answer — a number, a name or a protected passage was lost, the length changed too much, or a link, a list or a paragraph broke, the words were only reordered, or the text before was repeated
+        [guard] a check refused every answer — a number, a name or a protected passage was lost, the length changed too much, or a link, a list or a paragraph broke, the words were only reordered, the text before was repeated, or a placeholder's brackets or a marker were left in
         [language] every answer was in another language
         [restore] no answer could be put back into the document
         [no-op] every answer left the text as it was
@@ -2140,7 +2140,7 @@ not-rewritten-most = none of the { $attempts } answers passed the checks, most o
         [empty] the engine's answer was empty
         [engine] the engine failed
         [truncated] the answer was cut off at its length limit
-        [guard] a check found a number, a name or a protected passage lost, the length changed too much, a link, a list or a paragraph broken, the words only reordered, or the text before repeated
+        [guard] a check found a number, a name or a protected passage lost, the length changed too much, a link, a list or a paragraph broken, the words only reordered, the text before repeated, or a placeholder's brackets or a marker left in
         [language] the answer was in another language
         [restore] the answer could not be put back into the document
         [no-op] the answer left the text as it was
@@ -2373,6 +2373,7 @@ prompts-check-cancelled = The check was stopped.
 prompts-check-failed = The check could not run: { $reason }
 prompts-stripped-think = the model's reasoning
 prompts-stripped-marker = { $marker }, { $count } times
+prompts-stripped-invented-markers = a pair of made-up markers around the answer
 prompts-stripped-fence = a code fence around the answer
 prompts-stripped-quotes = the quotation marks { $open } { $close } around the answer
 prompts-reason-placeholder-missing = { $placeholder } did not come back.
@@ -2387,6 +2388,8 @@ prompts-reason-paragraphs-changed = The text had { $source } paragraph breaks; t
 prompts-reason-words-reordered = The answer is the same { $words } words in another order.
 prompts-reason-order-reversed = The list from “{ $first }” to “{ $last }” came back reversed.
 prompts-reason-context-echoed = The answer repeats { $words } words of the text before it: “{ $text }”.
+prompts-reason-placeholder-malformed = “{ $text }” has a placeholder's brackets but is not one of the text's placeholders.
+prompts-reason-marker-left = The answer holds “{ $text }”, a marker like the prompt's own.
 prompts-reason-item-broken = A list item came back broken across lines.
 prompts-failure-overflow = the request needed { $used } tokens of { $limit }
 prompts-rejected-engine = Step { $step }: the engine failed. { $reason }

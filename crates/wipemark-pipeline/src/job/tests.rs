@@ -166,6 +166,113 @@ fn a_candidate_that_loses_a_placeholder_is_rejected_by_the_placeholder_guard() {
     assert_eq!(outcome(&events).text, source, "the chunk keeps its source");
 }
 
+/// A model that has seen `⟦n⟧` in its text may write the brackets around
+/// something else — a date the text never protected, the span it guessed a
+/// placeholder stood for. Every other guard reads `⟦2031-03-14⟧` as the
+/// date, and the brackets would reach the document (D874).
+#[test]
+fn a_candidate_with_placeholder_brackets_around_anything_else_is_rejected() {
+    let source = "Run `cargo test` in the root of the repository before the 2031-03-14 release, and read every warning it prints along the way.";
+    let engine = FakeEngine::answering(|req, _| {
+        swap(&text_of(req)).replace("2031-03-14", "\u{27E6}2031-03-14\u{27E7}")
+    });
+    let events = run(
+        &engine,
+        document(source, TextFormat::Markdown),
+        options(1, 1),
+    );
+
+    assert_eq!(
+        rejections(&events),
+        [Rejection::Guard {
+            guard: "brackets",
+            reason: RejectReason::PlaceholderMalformed {
+                text: "\u{27E6}2031-03-14\u{27E7}".to_owned()
+            },
+        }]
+    );
+    let text = &outcome(&events).text;
+    assert_eq!(text, source, "the chunk keeps its source");
+    assert!(!text.contains(['\u{27E6}', '\u{27E7}']));
+}
+
+/// A lone bracket left over — the opener without its closer — is refused
+/// the same way, and so is a closer alone.
+#[test]
+fn a_candidate_with_a_lone_placeholder_bracket_is_rejected() {
+    for (from, to) in [("12", "\u{27E6}12"), ("12", "12\u{27E7}")] {
+        let engine = FakeEngine::answering(move |req, _| swap(&text_of(req)).replace(from, to));
+        let events = run(&engine, document(EN, TextFormat::Plain), options(1, 1));
+
+        assert!(
+            matches!(
+                rejections(&events)[..],
+                [Rejection::Guard {
+                    guard: "brackets",
+                    reason: RejectReason::PlaceholderMalformed { .. },
+                }]
+            ),
+            "{to}: {:?}",
+            rejections(&events)
+        );
+        assert_eq!(outcome(&events).text, EN, "{to}");
+    }
+}
+
+/// The assembler's markers wrap the text it sends; a model may answer in a
+/// wrapper of its own that only looks like them (D874). Around the whole
+/// answer it is taken off, as the assembler's own markers are, and the
+/// rewrite is used.
+#[test]
+fn an_invented_marker_pair_around_the_whole_answer_is_taken_off() {
+    let engine = FakeEngine::answering(|req, _| {
+        format!(
+            "[[[BEGIN REWRITE]]]\n{}\n[[[END REWRITE]]]",
+            swap(&text_of(req))
+        )
+    });
+    let events = run(&engine, document(EN, TextFormat::Plain), options(1, 1));
+
+    assert!(rejections(&events).is_empty(), "{:?}", rejections(&events));
+    let outcome = outcome(&events);
+    assert_eq!(outcome.text, swap(EN));
+    assert_eq!(
+        outcome.report.chunks[0].attempts[0].steps[0].stripped,
+        [Stripped::InventedMarkers]
+    );
+}
+
+/// A marker-shaped line that is not one wrapper around the whole answer —
+/// alone at its top, or after a preface — is not cut, as a preface is
+/// never cut (D67): the candidate is refused, and no marker reaches the
+/// document.
+#[test]
+fn a_marker_line_that_is_not_a_wrapper_is_rejected() {
+    for shape in [
+        "[[[REWRITTEN]]]\n{}",
+        "{}\n[[[END REWRITE]]]",
+        "[[[BEGIN REWRITE]]]\n{}\n[[[END REWRITE]]]\n[[[BEGIN NOTES]]]\nnone\n[[[END NOTES]]]",
+    ] {
+        let engine = FakeEngine::answering(move |req, _| shape.replace("{}", &swap(&text_of(req))));
+        let events = run(&engine, document(EN, TextFormat::Plain), options(1, 1));
+
+        assert!(
+            matches!(
+                rejections(&events)[..],
+                [Rejection::Guard {
+                    guard: "markers",
+                    reason: RejectReason::MarkerLeft { .. },
+                }]
+            ),
+            "{shape:?}: {:?}",
+            rejections(&events)
+        );
+        let text = &outcome(&events).text;
+        assert_eq!(text, EN, "{shape:?}");
+        assert!(!text.contains("[[[") && !text.contains("]]]"));
+    }
+}
+
 #[test]
 fn a_candidate_that_loses_a_number_is_rejected_by_the_numbers_guard() {
     let engine = FakeEngine::answering(|req, _| swap(&text_of(req)).replace("12", "twelve"));

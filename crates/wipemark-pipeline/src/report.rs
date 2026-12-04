@@ -55,8 +55,8 @@ pub enum Rejection {
     /// A guard of `wipemark-core` rejected the final answer against the
     /// chunk: `guard` is its name (`placeholder`, `numbers`,
     /// `length-drift`, `script`, `identifier`, `paragraphs`,
-    /// `permutation`, `order`, `pairs`, `context-echo`), `reason` what was
-    /// lost or broken.
+    /// `permutation`, `order`, `pairs`, `context-echo`, `brackets`,
+    /// `markers`), `reason` what was lost, broken or left in.
     Guard {
         guard: &'static str,
         reason: RejectReason,
@@ -706,6 +706,7 @@ fn stripped_value(stripped: &Stripped) -> Value {
         Stripped::Marker { marker, count } => {
             json!({"what": "marker", "marker": marker.as_str(), "count": count})
         }
+        Stripped::InventedMarkers => json!({"what": "invented-markers"}),
         Stripped::Fence => json!({"what": "fence"}),
         Stripped::Quotes { open, close } => {
             json!({"what": "quotes", "open": open.to_string(), "close": close.to_string()})
@@ -831,6 +832,14 @@ fn reason_fields(reason: &RejectReason, out: &mut Map<String, Value>) {
         RejectReason::ContextEchoed { words, text } => {
             put("reason", json!("context-echoed"));
             put("words", json!(words));
+            put("text", json!(text));
+        }
+        RejectReason::PlaceholderMalformed { text } => {
+            put("reason", json!("placeholder-malformed"));
+            put("text", json!(text));
+        }
+        RejectReason::MarkerLeft { text } => {
+            put("reason", json!("marker-left"));
             put("text", json!(text));
         }
     }

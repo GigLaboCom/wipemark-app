@@ -118,6 +118,7 @@ fn stripped(s: &Stripped) -> &'static str {
     match s {
         Stripped::Think => "think",
         Stripped::Marker { .. } => "marker",
+        Stripped::InventedMarkers => "invented-markers",
         Stripped::Fence => "fence",
         Stripped::Quotes { .. } => "quotes",
     }

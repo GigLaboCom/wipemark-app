@@ -39,13 +39,16 @@ use wipemark_pipeline::prepare::{prepare, Budget, Chunk, Prepared};
 use crate::args::Args;
 use crate::{corpus, judge, run};
 
-/// The guards this replays, in the order the loop runs them.
-pub const NEW: [&str; 5] = [
+/// The guards this replays, in the order the loop runs them: those of
+/// 2026-11-19, then the two of 2026-12-04 (D874).
+pub const NEW: [&str; 7] = [
     "paragraphs",
     "permutation",
     "order",
     "pairs",
     "context-echo",
+    "brackets",
+    "markers",
 ];
 
 /// What one guard did to the candidates of one model.
