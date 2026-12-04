@@ -80,7 +80,7 @@ use std::time::Duration;
 use wipemark_core::Vendor;
 use wipemark_engine::{
     ChatRefusal, ChatSupport, EngineError, EngineInfo, HttpConfig, HttpEngine, HttpProvider,
-    Reasoning, RewriteEngine, Unavailable,
+    Reasoning, RewriteEngine, StrataConfig, StrataEngine, Unavailable,
 };
 use wipemark_i18n::{t, Message};
 use wipemark_models::host::{fit, fit_mb, Fit, Host};
@@ -129,6 +129,13 @@ pub enum Serves {
     /// The endpoint when it can, this machine when it cannot.
     #[default]
     EndpointFirst,
+    /// A Strata engine on this machine, started from the run configuration
+    /// the `engine.strata.config` row names, and nothing else (D878). Set up
+    /// by its configuration, not on the Engine page: the selector offers it
+    /// only while it is the stored value, so a person who chose it can see
+    /// it and leave it, and nobody is offered an engine they cannot set up
+    /// in the window.
+    Strata,
 }
 
 impl Serves {
@@ -141,6 +148,16 @@ impl Serves {
         Self::EndpointFirst,
     ];
 
+    /// Every stored value this build reads: [`Serves::ALL`] and the one
+    /// set up by its configuration (D878).
+    pub const KNOWN: [Serves; 5] = [
+        Self::MachineOnly,
+        Self::EndpointOnly,
+        Self::MachineFirst,
+        Self::EndpointFirst,
+        Self::Strata,
+    ];
+
     /// The stored value. A format: never translated, and never derived
     /// from the label.
     pub fn id(self) -> &'static str {
@@ -149,6 +166,7 @@ impl Serves {
             Self::EndpointOnly => "endpoint",
             Self::MachineFirst => "machine-first",
             Self::EndpointFirst => "endpoint-first",
+            Self::Strata => "strata",
         }
     }
 
@@ -156,7 +174,7 @@ impl Serves {
     /// caller's answer is the default and the row left alone, the
     /// bargain every other preference makes.
     pub fn parse(value: &str) -> Option<Self> {
-        Self::ALL
+        Self::KNOWN
             .into_iter()
             .find(|choice| choice.id() == value.trim())
     }
@@ -167,6 +185,7 @@ impl Serves {
             Self::EndpointOnly => Message::SettingsEngineServesEndpoint,
             Self::MachineFirst => Message::SettingsEngineServesMachineFirst,
             Self::EndpointFirst => Message::SettingsEngineServesEndpointFirst,
+            Self::Strata => Message::SettingsEngineServesStrata,
         })
     }
 
@@ -186,10 +205,12 @@ impl Serves {
     }
 }
 
-/// The rows of the "who rewrites" selector.
-pub fn serves_choices() -> Vec<Choice<Serves>> {
+/// The rows of the "who rewrites" selector, when `current` is stored: the
+/// four of [`Serves::ALL`], and Strata while it is the one stored (D878).
+pub fn serves_choices(current: Serves) -> Vec<Choice<Serves>> {
     Serves::ALL
         .into_iter()
+        .chain((current == Serves::Strata).then_some(Serves::Strata))
         .map(|choice| Choice::new(choice, choice.label(), choice.id()))
         .collect()
 }
@@ -277,6 +298,10 @@ pub struct Roster<'a> {
     /// The Engine page's `engine.local.speculative`: whether a model on this
     /// machine decodes with its draft when one is downloaded (D485).
     pub speculative: bool,
+    /// The `engine.strata.config` row and the model its run configuration
+    /// names, when a configuration is named (D878). Read only under
+    /// [`Serves::Strata`].
+    pub strata: Option<&'a Strata>,
 }
 
 /// The saved profile a set of settings came from.
@@ -404,11 +429,31 @@ pub struct Remote {
     pub on_this_machine: bool,
 }
 
+/// A Strata engine on this machine (D878): the run configuration it is
+/// started from, which is all this module knows of it — the program, its
+/// pack and its arguments are the file's, read when the engine starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Strata {
+    pub config: PathBuf,
+    /// The configuration's `model_name`, read with the rows at launch;
+    /// `None` when it names none or did not read (unknown).
+    pub model_name: Option<String>,
+}
+
+impl Strata {
+    /// What a report names (D878).
+    pub fn model_id(&self) -> String {
+        wipemark_engine::strata::model_id_of(&self.config, self.model_name.as_deref())
+    }
+}
+
 /// Who serves the role.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Performer {
     Machine(Local),
     Endpoint(Remote),
+    /// A Strata engine process on this machine (D878).
+    Strata(Strata),
 }
 
 impl Performer {
@@ -433,6 +478,15 @@ impl Performer {
                 ctx_len: None,
                 draft: None,
             },
+            Performer::Strata(strata) => EngineInfo {
+                vendor: Vendor::OpenLlm,
+                model_id: strata.model_id(),
+                local: true,
+                // The engine says its window once it has started; a
+                // report's identity is made before that. Unknown.
+                ctx_len: None,
+                draft: None,
+            },
         }
     }
 
@@ -443,7 +497,7 @@ impl Performer {
     /// gets there.
     pub fn stays_on_this_machine(&self) -> bool {
         match self {
-            Performer::Machine(_) => true,
+            Performer::Machine(_) | Performer::Strata(_) => true,
             Performer::Endpoint(remote) => remote.on_this_machine,
         }
     }
@@ -458,7 +512,9 @@ impl Performer {
             Performer::Endpoint(remote) if !self.stays_on_this_machine() => {
                 wipemark_queue::Whereto::Away(remote.origin.clone())
             }
-            Performer::Machine(_) | Performer::Endpoint(_) => wipemark_queue::Whereto::Here,
+            Performer::Machine(_) | Performer::Endpoint(_) | Performer::Strata(_) => {
+                wipemark_queue::Whereto::Here
+            }
         }
     }
 }
@@ -509,6 +565,10 @@ pub enum Vacancy {
     /// that is not "no engine configured" on the status bar, and it passes
     /// by itself.
     Starting,
+    /// A Strata engine is chosen ([`Serves::Strata`]) and no run
+    /// configuration is named: the `engine.strata.config` row is empty
+    /// (D878).
+    StrataNotSetUp,
 }
 
 /// The answer.
@@ -600,6 +660,14 @@ pub fn on_duty(roster: &Roster, role: Role, pick: Pick) -> Duty {
     };
 
     let serves = roster.serves;
+    // Exclusive, as `MachineOnly` is: a Strata engine that cannot start is
+    // a refusal, never another engine (D878).
+    if serves == Serves::Strata {
+        return match roster.strata {
+            Some(strata) => Duty::assigned(Performer::Strata(strata.clone())),
+            None => Duty::Vacant(Vacancy::StrataNotSetUp),
+        };
+    }
     let machine = || this_machine(roster, role);
     let server = || endpoint(roster, settings, pinned.clone());
 
@@ -975,6 +1043,14 @@ pub fn engine_for(
 ) -> Result<Arc<dyn RewriteEngine>, EngineError> {
     match performer {
         Performer::Machine(machine) => machine_engine(machine, local),
+        // Built, not started: the engine reads its run configuration and
+        // starts its process at the first warmup or request, which is
+        // the engine host's decision, as a local model's load is (D878).
+        // Named from what the rows read at launch: nothing here reads a file.
+        Performer::Strata(strata) => Ok(Arc::new(StrataEngine::new(StrataConfig::new(
+            strata.model_id(),
+            strata.config.clone(),
+        )))),
         Performer::Endpoint(remote) => {
             let provider = match remote.provider {
                 Provider::OpenAiCompatible => HttpProvider::OpenAiCompatible,
@@ -1216,6 +1292,7 @@ mod tests {
         serves: Serves,
         speculative: bool,
         looked: bool,
+        strata: Option<Strata>,
     }
 
     impl Bench {
@@ -1236,6 +1313,7 @@ mod tests {
                 serves: Serves::default(),
                 speculative: true,
                 looked: true,
+                strata: None,
             }
         }
 
@@ -1351,6 +1429,7 @@ mod tests {
                 serves: self.serves,
                 speculative: self.speculative,
                 looked: self.looked,
+                strata: self.strata.as_ref(),
             }
         }
     }
@@ -1516,6 +1595,95 @@ mod tests {
             remote(&duty).endpoint,
             "http://127.0.0.1:11434/api/chat".to_owned()
         );
+    }
+
+    /// D878: Strata is chosen and named — it is on duty, on this machine,
+    /// whatever else is set up; the endpoint and the model on this machine
+    /// below are never asked.
+    #[test]
+    fn a_strata_engine_serves_when_it_is_chosen_and_nothing_else_does() {
+        let mut bench = Bench::new()
+            .asking(Serves::Strata)
+            .with_a_local_rewriter()
+            .with_engine(Provider::OpenAiCompatible, "https://api.openai.com");
+        bench
+            .keys
+            .insert("https://api.openai.com".to_owned(), KeyState::Stored);
+        let named = Strata {
+            config: PathBuf::from("/configs/qwen4.run.json"),
+            model_name: Some("Qwen4-35B-A3B".to_owned()),
+        };
+        bench.strata = Some(named.clone());
+
+        let duty = on_duty(&bench.roster(), Role::Rewrite, Pick::Live);
+        assert_eq!(duty, Duty::assigned(Performer::Strata(named.clone())));
+        let performer = duty.performer().expect("assigned");
+        assert!(performer.stays_on_this_machine());
+        assert_eq!(performer.whereto(), wipemark_queue::Whereto::Here);
+        let info = performer.info();
+        // Named by the model it serves, as an endpoint is; the file's name
+        // when the configuration names no model.
+        assert_eq!(info.model_id, "strata:Qwen4-35B-A3B");
+        assert!(info.local);
+        assert_eq!(info.ctx_len, None, "unknown until the engine says");
+        let unnamed = Performer::Strata(Strata {
+            model_name: None,
+            ..named.clone()
+        });
+        assert_eq!(unnamed.info().model_id, "strata:qwen4");
+
+        // Not named: a refusal that says so — never the model on this
+        // machine, never the endpoint.
+        bench.strata = None;
+        assert_eq!(
+            on_duty(&bench.roster(), Role::Rewrite, Pick::Live),
+            Duty::Vacant(Vacancy::StrataNotSetUp)
+        );
+
+        // And the row is read only under Strata: named, with another
+        // choice stored, it changes nothing.
+        bench.strata = Some(named);
+        let machine = bench.asking(Serves::MachineOnly);
+        assert!(matches!(
+            on_duty(&machine.roster(), Role::Rewrite, Pick::Live).performer(),
+            Some(Performer::Machine(_))
+        ));
+    }
+
+    /// D878: the stored value reads back, and the selector offers Strata
+    /// only while it is the one stored.
+    #[test]
+    fn strata_is_offered_only_while_it_is_the_stored_choice() {
+        assert_eq!(Serves::parse("strata"), Some(Serves::Strata));
+        assert_eq!(Serves::Strata.id(), "strata");
+        for serves in Serves::ALL {
+            assert!(
+                !serves_choices(serves)
+                    .iter()
+                    .any(|choice| *choice.item() == Serves::Strata),
+                "offered under {serves:?}"
+            );
+        }
+        let stored = serves_choices(Serves::Strata);
+        assert_eq!(stored.len(), 5);
+        assert!(stored.iter().any(|choice| *choice.item() == Serves::Strata));
+    }
+
+    /// D878: the engine handed out for a Strata performer is a Strata
+    /// engine, built and not started — never a fake, never a local model.
+    #[test]
+    fn engine_for_hands_a_strata_performer_a_strata_engine_that_starts_nothing() {
+        let performer = Performer::Strata(Strata {
+            config: PathBuf::from("/nonexistent/qwen4.run.json"),
+            model_name: Some("Qwen4-35B-A3B".to_owned()),
+        });
+        let engine = engine_for(&performer, &LocalOptions::default(), None).expect("built");
+        let info = engine.info();
+        // The engine's identity is the duty's: one name for one engine.
+        assert_eq!(info.model_id, performer.info().model_id);
+        assert_eq!(info.model_id, "strata:Qwen4-35B-A3B");
+        assert!(info.local);
+        assert_ne!(info.vendor, Vendor::Unknown);
     }
 
     #[test]

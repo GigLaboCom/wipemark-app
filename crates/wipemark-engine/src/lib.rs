@@ -7,7 +7,7 @@
 //! to a local GGUF, an OpenAI-compatible endpoint, or
 //! [`fake::FakeEngine`].
 //!
-//! Three implementations (spec §4.1):
+//! Four implementations (spec §4.1, and D875):
 //!
 //! * [`http::HttpEngine`] — an endpoint over HTTP: Ollama's native
 //!   `/api/chat` or any OpenAI-compatible `/v1/chat/completions`, streamed,
@@ -26,6 +26,13 @@
 //!   over a shim that refuses every load; `llama-native` builds llama.cpp
 //!   into it. The application's `duty::engine_for` hands it out, and its
 //!   `EngineHost` decides when it is loaded (E2-2).
+//! * [`strata::StrataEngine`] — a model on this machine served by a Strata
+//!   engine process (`strata --serve`), started from its run configuration
+//!   and spoken to over its line protocol on standard input and output: the
+//!   conversation rendered and tokenized here, token ids in, token ids out
+//!   (D875). Always compiled, as the endpoint is: it needs no C++
+//!   toolchain, only the engine program the run configuration names.
+//!   Tested against a fake engine process (`wipemark-strata-fake`).
 //! * [`fake::FakeEngine`] — deterministic, no I/O; the pipeline and UI
 //!   gates run on it, including on machines with no GPU.
 //!
@@ -43,6 +50,7 @@ pub mod http;
 #[cfg(feature = "local-llama")]
 pub mod local;
 pub mod progress;
+pub mod strata;
 
 use std::path::PathBuf;
 
@@ -54,6 +62,7 @@ pub use http::{HttpConfig, HttpEngine, HttpProvider, Reasoning};
 #[cfg(feature = "local-llama")]
 pub use local::{has_gpu_backend, DraftConfig, LocalConfig, LocalEngine};
 pub use progress::{LoadProgress, LoadSink};
+pub use strata::{RunConfig, StrataConfig, StrataEngine};
 /// The cancellation every call takes, re-exported so a caller names the
 /// type the trait names.
 pub use tokio_util::sync::CancellationToken;
