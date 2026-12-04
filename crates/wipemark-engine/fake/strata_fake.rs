@@ -34,7 +34,12 @@ fn log(line: &str) {
             .append(true)
             .open(path)
         {
-            let _ = writeln!(file, "{line}");
+            // One write for the line and its newline: `writeln!` issues two,
+            // and a process ending between them (the stdin reader's `EOF` as
+            // `QUIT` returns from `main`) leaves a line unterminated, so the
+            // next process's first line is glued to it. An `O_APPEND` write
+            // lands whole or not at all.
+            let _ = file.write_all(format!("{line}\n").as_bytes());
         }
     }
 }
