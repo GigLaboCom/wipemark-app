@@ -38,7 +38,9 @@ pub use attempt::{verdict, verdict_without};
 pub use plan::{plan, Planned, Rung};
 pub use resume::{Decided, RecordError};
 pub use stored::{OptionsError, OPTIONS_VERSION};
-use wipemark_core::{default_guards, ContextEchoGuard, Guard, PairGuard};
+use wipemark_core::{
+    default_guards, BracketGuard, ContextEchoGuard, Guard, MarkerGuard, PairGuard,
+};
 use wipemark_engine::{CancellationToken, EngineError, RewriteEngine, SamplingParams};
 
 use crate::cost::{Effort, Executor};
@@ -139,7 +141,11 @@ impl Options {
     /// [`default_guards`] in their order, the length guard with the window
     /// for the chunk's size ([`LengthWindows::for_chunk`]); then, when the
     /// chunk has them, the guard of its constructs (`PairGuard`, D858) and
-    /// the guard of its context (`ContextEchoGuard`, D856).
+    /// the guard of its context (`ContextEchoGuard`, D856); last, the two
+    /// that refuse the request's own notation left in an answer — a
+    /// placeholder bracket around anything else (`BracketGuard`) and a
+    /// marker (`MarkerGuard`, D874), after the old so that what an old
+    /// guard refused is still reported by it.
     pub fn guards_for(&self, chunk: &Chunk) -> Vec<Box<dyn Guard>> {
         let length = self.length.for_chunk(&chunk.text);
         let mut guards: Vec<Box<dyn Guard>> = default_guards()
@@ -160,6 +166,8 @@ impl Options {
         if let Some(context) = &chunk.context {
             guards.push(Box::new(ContextEchoGuard::new(context.as_str())));
         }
+        guards.push(Box::new(BracketGuard));
+        guards.push(Box::new(MarkerGuard));
         guards
     }
 }

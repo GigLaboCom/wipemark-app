@@ -324,6 +324,14 @@ pub fn reason_line(reason: &RejectReason) -> Line {
             Message::PromptsReasonContextEchoed,
             args!("words" => words.to_string(), "text" => text.clone()),
         ),
+        RejectReason::PlaceholderMalformed { text } => (
+            Message::PromptsReasonPlaceholderMalformed,
+            args!("text" => text.clone()),
+        ),
+        RejectReason::MarkerLeft { text } => (
+            Message::PromptsReasonMarkerLeft,
+            args!("text" => text.clone()),
+        ),
     }
 }
 
@@ -413,6 +421,7 @@ pub fn stripped_line(stripped: &Stripped) -> Line {
             Message::PromptsStrippedMarker,
             args!("marker" => marker.as_str().to_owned(), "count" => count.to_string()),
         ),
+        Stripped::InventedMarkers => plain(Message::PromptsStrippedInventedMarkers),
         Stripped::Fence => plain(Message::PromptsStrippedFence),
         Stripped::Quotes { open, close } => (
             Message::PromptsStrippedQuotes,

@@ -71,7 +71,8 @@ pub struct Rules {
     pub language_check_words: usize,
     /// Every guard a candidate faces, by name, in the order they run
     /// (`Options::guards_for`): a guard added, removed or moved is another
-    /// verdict (D861).
+    /// verdict (D861) — `brackets` and `markers` (D874) have no threshold,
+    /// and are here by name alone.
     pub guards: &'static [&'static str],
     /// The thresholds of the guards of 2026-11-19 (D856, D857, D860).
     pub context_echo_words: usize,
@@ -96,6 +97,8 @@ pub const RULES: Rules = Rules {
         "order",
         "pairs",
         "context-echo",
+        "brackets",
+        "markers",
     ],
     context_echo_words: CONTEXT_ECHO_WORDS,
     order: OrderGuard::DEFAULT,

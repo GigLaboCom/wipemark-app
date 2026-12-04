@@ -1,7 +1,8 @@
 //! Guards — predicates over `(source, candidate)` that reject a rewrite
 //! which lost something (A §6, OV §3.3), or broke what the five of A §6
 //! cannot see (D856–D860): the context echoed, a list reversed, a link's
-//! brackets out of order, a paragraph split, the words only moved.
+//! brackets out of order, a paragraph split, the words only moved — or
+//! the request's own notation left in the answer (D874).
 //!
 //! A guard answers one question: *did the rewrite quietly destroy
 //! something the user needs?* A model that "improves" a version number,
@@ -27,11 +28,13 @@ use crate::stats::letter_shares;
 use crate::tables;
 
 mod echo;
+mod marks;
 mod order;
 mod shape;
 mod words;
 
 pub use echo::{ContextEchoGuard, CONTEXT_ECHO_WORDS};
+pub use marks::{BracketGuard, MarkerGuard};
 pub use order::OrderGuard;
 pub use shape::{PairGuard, ParagraphGuard, PermutationGuard};
 
@@ -81,6 +84,14 @@ pub enum RejectReason {
     /// shown that its chunk does not hold; `text` is that stretch of the
     /// candidate (D856).
     ContextEchoed { words: usize, text: String },
+    /// A placeholder bracket around something that is not a placeholder,
+    /// or one bracket alone: `text` is that stretch of the candidate, as
+    /// `⟦2031-03-14⟧` (D874).
+    PlaceholderMalformed { text: String },
+    /// A marker like the assembler's — a run of three `[` or `]` — that the
+    /// cleaning did not take off: `text` is that stretch of the candidate,
+    /// as `[[[BEGIN REWRITE]]]` (D874).
+    MarkerLeft { text: String },
 }
 
 impl fmt::Display for RejectReason {
@@ -131,6 +142,12 @@ impl fmt::Display for RejectReason {
             }
             RejectReason::ContextEchoed { words, text } => {
                 write!(f, "{words} words of the context repeated: {text:?}")
+            }
+            RejectReason::PlaceholderMalformed { text } => {
+                write!(f, "{text:?} is not a placeholder of the source")
+            }
+            RejectReason::MarkerLeft { text } => {
+                write!(f, "the marker {text:?} was left in the answer")
             }
         }
     }
@@ -386,9 +403,11 @@ impl Guard for IdentifierGuard {
 /// 2026-11-19 — paragraphs (D859), permutation (D860), order (D857). E4's
 /// selection loop runs them in this order, followed by the two that need
 /// what the chunk was prepared with — [`PairGuard`] (its constructs, D858)
-/// and [`ContextEchoGuard`] (its context, D856) — and reports the first
-/// rejection. New guards go after the old, so a candidate an old guard
-/// refused is still reported by it.
+/// and [`ContextEchoGuard`] (its context, D856) — then by the two of
+/// 2026-12-04, [`BracketGuard`] and [`MarkerGuard`] (D874), which need
+/// nothing but the texts and are not here only because they are newer —
+/// and reports the first rejection. New guards go after the old, so a
+/// candidate an old guard refused is still reported by it.
 ///
 /// ```
 /// use wipemark_core::{default_guards, Guard, GuardOutcome};

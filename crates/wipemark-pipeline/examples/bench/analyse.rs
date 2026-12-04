@@ -19,9 +19,9 @@ use crate::judge;
 use crate::measure::{kept_bigrams, percentile, Voice};
 
 /// Every guard a record may carry: the five of A §6, then those of
-/// 2026-11-19 (D856–D860, `guards::NEW`), which a record made before them
-/// does not have.
-const GUARDS: [&str; 10] = [
+/// 2026-11-19 (D856–D860) and 2026-12-04 (D874) — `guards::NEW` — which a
+/// record made before them does not have.
+const GUARDS: [&str; 12] = [
     "placeholder",
     "numbers",
     "length-drift",
@@ -32,6 +32,8 @@ const GUARDS: [&str; 10] = [
     "order",
     "pairs",
     "context-echo",
+    "brackets",
+    "markers",
 ];
 
 #[derive(Clone, Copy)]

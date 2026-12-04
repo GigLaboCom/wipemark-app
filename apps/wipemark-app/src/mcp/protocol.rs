@@ -1066,7 +1066,7 @@ fn not_rewritten_said(nothing: &NothingRewritten) -> String {
         "empty" => "the engine's answer had nothing in it",
         "engine" => "the engine failed",
         "truncated" => "the answer was cut at its token limit",
-        "guard" => "a guard found a number, a name or a protected span lost, the length changed too much, or the answer broke a link, a list's order or a paragraph, only moved the words, or repeated the text before it",
+        "guard" => "a guard found a number, a name or a protected span lost, the length changed too much, or the answer broke a link, a list's order or a paragraph, only moved the words, repeated the text before it, or left a placeholder's brackets or a marker in it",
         "language" => "the answer was in another language",
         "restore" => "the answer could not be put back into the document",
         "no-op" => "the answer left the text as it was",
