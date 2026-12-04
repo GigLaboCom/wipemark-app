@@ -50,7 +50,7 @@ use wipemark_store::Store;
 
 use crate::compare::{Comparison, Gutters};
 use crate::diff::Grain;
-use crate::duty::Serves;
+use crate::duty::{Serves, Strata};
 use crate::engine::{self, BaseUrl, EngineSettings, Provider, ReasoningEffort};
 use crate::engine_host::{Keeping, LocalPolicy, IDLE_MINUTES};
 use crate::hotkey::{Action, Hotkey};
@@ -138,6 +138,12 @@ pub const MCP_PORT_KEY: &str = "mcp.port";
 /// asked at all is not the endpoint's business. See
 /// `dev/architecture/who-rewrites.md`.
 pub const ENGINE_SERVES_KEY: &str = "engine.serves";
+
+/// The Strata run configuration a rewrite is served from when
+/// [`ENGINE_SERVES_KEY`] is `"strata"`: an absolute path to the JSON
+/// Strata's launcher writes (D878). Not part of a profile, for the same
+/// reason as `engine.serves`: it is not an endpoint.
+pub const ENGINE_STRATA_CONFIG_KEY: &str = "engine.strata.config";
 
 pub const ENGINE_PROVIDER_KEY: &str = "engine.provider";
 
@@ -536,7 +542,7 @@ pub fn model_key(role: Role) -> &'static str {
 /// below name their own key — and `-D warnings` fails a bin target on
 /// dead code. Same idiom as `TrayCommand::ALL`.
 #[cfg(test)]
-pub const PERSISTED: [&str; 43] = [
+pub const PERSISTED: [&str; 44] = [
     THEME_KEY,
     LANGUAGE_KEY,
     WINDOW_SCREEN_KEY,
@@ -560,6 +566,8 @@ pub const PERSISTED: [&str; 43] = [
     MCP_BIND_KEY,
     MCP_PORT_KEY,
     ENGINE_SERVES_KEY,
+    // D878
+    ENGINE_STRATA_CONFIG_KEY,
     ENGINE_PROVIDER_KEY,
     ENGINE_BASE_URL_KEY,
     ENGINE_MODEL_KEY,
@@ -620,6 +628,9 @@ pub struct Stored {
     pub added: Vec<UserModel>,
     /// Which side answers a rewrite, and in what order.
     pub serves: Serves,
+    /// The Strata run configuration and the model it names, when the row
+    /// names one (D878).
+    pub strata: Option<Strata>,
     /// How long the local model is kept, and whether it is locked in RAM.
     pub local: LocalPolicy,
     /// The system-wide shortcuts, per action. Absent for an action
@@ -684,6 +695,7 @@ pub fn read_all(store: &Store) -> Stored {
         models_dir: read_models_dir(store),
         added: read_user_models(store),
         serves: read_engine_serves(store),
+        strata: read_engine_strata(store),
         local: read_local(store),
         hotkeys: read_hotkeys(store),
         onto: read_window_screen(store),
@@ -1621,12 +1633,40 @@ pub fn read_engine_serves(store: &Store) -> Serves {
         Some(value) => Serves::parse(&value).unwrap_or_else(|| {
             tracing::warn!(
                 value,
-                "unknown {ENGINE_SERVES_KEY}, expected machine, endpoint, machine-first or \
-                 endpoint-first"
+                "unknown {ENGINE_SERVES_KEY}, expected machine, endpoint, machine-first, \
+                 endpoint-first or strata"
             );
             Serves::default()
         }),
     }
+}
+
+/// The Strata run configuration the row names and the model the file names
+/// in its `model_name`, or `None` — the row empty, absent, not text or not
+/// an absolute path (warned about and left in the row, as
+/// [`read_models_dir`] reads its folder). Read with the rows at launch, so
+/// the duty names the engine without reading a file (D878). A file that is
+/// not there or does not read names no model (unknown); whether it can be
+/// started is the engine's to say when it starts, not this read's.
+pub fn read_engine_strata(store: &Store) -> Option<Strata> {
+    let raw = read_string(store, ENGINE_STRATA_CONFIG_KEY)?;
+    if raw.trim().is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(raw);
+    if !path.is_absolute() {
+        tracing::warn!(
+            key = ENGINE_STRATA_CONFIG_KEY,
+            value = %path.display(),
+            "the Strata run configuration is not an absolute path; none is named"
+        );
+        return None;
+    }
+    let model_name = wipemark_engine::strata::model_name_of(&path);
+    Some(Strata {
+        config: path,
+        model_name,
+    })
 }
 
 /// Read the local model's four rows, falling back to a model loaded when
@@ -2169,28 +2209,30 @@ mod tests {
 
     use super::{
         forget_profile, forget_setup, forget_user_model, open, profile_key, read_active_profile,
-        read_close_after_drop, read_comparison, read_engine, read_hotkeys, read_language,
-        read_local, read_mcp, read_model, read_models_dir, read_profiles, read_retention,
-        read_setup_done, read_theme, read_user_models, write_active_profile, write_back_identity,
-        write_close_after_drop, write_compare_autosave, write_compare_follow, write_compare_grain,
-        write_compare_gutters, write_compare_sync_scroll, write_compare_wrap, write_engine,
-        write_engine_allow_remote, write_engine_base_url, write_engine_model,
-        write_engine_provider, write_engine_reasoning, write_engine_temperature,
-        write_engine_timeout, write_hotkey, write_keep_for, write_keep_originals,
-        write_keep_results, write_language, write_local_idle, write_local_keep, write_local_mlock,
-        write_local_speculative, write_mcp_bind, write_mcp_enabled, write_mcp_port, write_model,
-        write_models_dir, write_profile, write_results_destination, write_results_folder,
-        write_setup_done, write_theme, write_user_model, COMPARE_AUTOSAVE_KEY, COMPARE_FOLLOW_KEY,
-        COMPARE_GRAIN_KEY, COMPARE_GUTTERS_KEY, COMPARE_SYNC_SCROLL_KEY, COMPARE_WRAP_KEY,
-        ENGINE_BASE_URL_KEY, ENGINE_LOCAL_IDLE_KEY, ENGINE_LOCAL_KEEP_KEY, ENGINE_LOCAL_MLOCK_KEY,
+        read_all, read_close_after_drop, read_comparison, read_engine, read_engine_serves,
+        read_engine_strata, read_hotkeys, read_language, read_local, read_mcp, read_model,
+        read_models_dir, read_profiles, read_retention, read_setup_done, read_theme,
+        read_user_models, write_active_profile, write_back_identity, write_close_after_drop,
+        write_compare_autosave, write_compare_follow, write_compare_grain, write_compare_gutters,
+        write_compare_sync_scroll, write_compare_wrap, write_engine, write_engine_allow_remote,
+        write_engine_base_url, write_engine_model, write_engine_provider, write_engine_reasoning,
+        write_engine_temperature, write_engine_timeout, write_hotkey, write_keep_for,
+        write_keep_originals, write_keep_results, write_language, write_local_idle,
+        write_local_keep, write_local_mlock, write_local_speculative, write_mcp_bind,
+        write_mcp_enabled, write_mcp_port, write_model, write_models_dir, write_profile,
+        write_results_destination, write_results_folder, write_setup_done, write_theme,
+        write_user_model, COMPARE_AUTOSAVE_KEY, COMPARE_FOLLOW_KEY, COMPARE_GRAIN_KEY,
+        COMPARE_GUTTERS_KEY, COMPARE_SYNC_SCROLL_KEY, COMPARE_WRAP_KEY, ENGINE_BASE_URL_KEY,
+        ENGINE_LOCAL_IDLE_KEY, ENGINE_LOCAL_KEEP_KEY, ENGINE_LOCAL_MLOCK_KEY,
         ENGINE_LOCAL_SPECULATIVE_KEY, ENGINE_PROFILES_PREFIX, ENGINE_PROVIDER_KEY,
-        ENGINE_TEMPERATURE_KEY, HOTKEY_PANEL_KEY, HOTKEY_SHOW_KEY, KEEP_FOR_KEY,
-        KEEP_ORIGINALS_KEY, LANGUAGE_KEY, MCP_BIND_KEY, MCP_PORT_KEY, MODELS_DIR_KEY,
-        MODELS_USER_PREFIX, MODEL_REWRITE_KEY, PERSISTED, RESULTS_DESTINATION_KEY,
-        RESULTS_FOLDER_KEY, SETUP_DONE_KEY, THEME_KEY,
+        ENGINE_SERVES_KEY, ENGINE_STRATA_CONFIG_KEY, ENGINE_TEMPERATURE_KEY, HOTKEY_PANEL_KEY,
+        HOTKEY_SHOW_KEY, KEEP_FOR_KEY, KEEP_ORIGINALS_KEY, LANGUAGE_KEY, MCP_BIND_KEY,
+        MCP_PORT_KEY, MODELS_DIR_KEY, MODELS_USER_PREFIX, MODEL_REWRITE_KEY, PERSISTED,
+        RESULTS_DESTINATION_KEY, RESULTS_FOLDER_KEY, SETUP_DONE_KEY, THEME_KEY,
     };
     use crate::compare::{Comparison, Gutters};
     use crate::diff::Grain;
+    use crate::duty::{Serves, Strata};
     use crate::engine::{BaseUrl, EngineSettings, Provider, ReasoningEffort};
     use crate::engine_host::{Keeping, LocalPolicy};
     use crate::hotkey::{Action, Hotkey};
@@ -2588,6 +2630,69 @@ mod tests {
                     .expect("read"),
                 Some(spelling.to_owned()),
                 "{spelling} was rewritten"
+            );
+        }
+    }
+
+    /// D878: `engine.serves = "strata"` reads back, and the run
+    /// configuration's row names an absolute path or nothing — a relative
+    /// one is warned about and left in the row. The model the file names is
+    /// read with it; a file that is not there names none.
+    #[test]
+    fn the_strata_rows_read_back_and_a_relative_configuration_is_none() {
+        let store = store();
+        assert_eq!(read_engine_strata(&store), None);
+        store
+            .settings()
+            .set(ENGINE_SERVES_KEY, "strata")
+            .expect("seed");
+        assert_eq!(read_engine_serves(&store), Serves::Strata);
+        assert_eq!(read_all(&store).serves, Serves::Strata);
+
+        let config = absolute("/nonexistent/qwen4.run.json");
+        store
+            .settings()
+            .set(ENGINE_STRATA_CONFIG_KEY, config.to_str().expect("text"))
+            .expect("seed");
+        let unread = Strata {
+            config: config.clone(),
+            model_name: None,
+        };
+        assert_eq!(read_engine_strata(&store), Some(unread.clone()));
+        assert_eq!(read_all(&store).strata, Some(unread));
+
+        let dir = scratch("strata-config");
+        let named = dir.join("qwen4.run.json");
+        fs::write(
+            &named,
+            r#"{"exe": "strata", "tokenizer": "t", "model_name": "Qwen4-35B-A3B"}"#,
+        )
+        .expect("a run configuration");
+        store
+            .settings()
+            .set(ENGINE_STRATA_CONFIG_KEY, named.to_str().expect("text"))
+            .expect("seed");
+        assert_eq!(
+            read_engine_strata(&store),
+            Some(Strata {
+                config: named,
+                model_name: Some("Qwen4-35B-A3B".to_owned()),
+            })
+        );
+
+        for unusable in ["", "  ", "configs/qwen4.run.json"] {
+            store
+                .settings()
+                .set(ENGINE_STRATA_CONFIG_KEY, unusable)
+                .expect("seed");
+            assert_eq!(read_engine_strata(&store), None, "{unusable:?}");
+            assert_eq!(
+                store
+                    .settings()
+                    .get::<String>(ENGINE_STRATA_CONFIG_KEY)
+                    .expect("read"),
+                Some(unusable.to_owned()),
+                "left in the row"
             );
         }
     }

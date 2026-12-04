@@ -37,9 +37,24 @@ wipemark-secret.workspace = true
 ureq.workspace = true
 # The two wire formats' bodies and every streamed payload.
 serde_json.workspace = true
+# The Strata engine's tokenizer (src/strata/tokenizer.rs, D876): the
+# pre-tokenizer's regular expression, with the Unicode classes it names.
+# Already in the lock through the tree: an edge, no package.
+regex = "1"
 # Log lines from the local engine's worker: lengths and timings, never a
 # prompt or a completion.
 tracing.workspace = true
+
+# A stand-in for `strata --serve` that the Strata engine's tests start
+# (tests/strata.rs): it speaks the line protocol and nothing else, its
+# behaviour chosen per test by its environment. Never shipped — the release
+# builds name `-p wipemark-app -p wipemark-cli` — and never a fake engine for
+# the application: `duty::engine_for` cannot reach it.
+[[bin]]
+name = "wipemark-strata-fake"
+path = "fake/strata_fake.rs"
+test = false
+doc = false
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }

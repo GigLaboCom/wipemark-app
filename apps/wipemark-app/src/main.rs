@@ -730,6 +730,7 @@ fn status_line(duty: &Duty, loaded: &Loaded) -> String {
     // server. Neither is translated.
     let (model, leaves) = match performer {
         Performer::Machine(local) => (local.display.clone(), None),
+        Performer::Strata(strata) => (strata.model_id(), None),
         Performer::Endpoint(remote) => (
             remote.model.clone(),
             (!performer.stays_on_this_machine()).then(|| remote.origin.clone()),
