@@ -381,6 +381,8 @@ pub enum Setting {
     /// E7-11: long lines wrapped on both sides, padded level (D670).
     CompareWrap,
     EngineServes,
+    /// D878: the Strata run configuration, shown and set up by its file.
+    EngineStrata,
     EngineKeep,
     EngineIdle,
     /// E2-dflash2: decode with the model's draft when one is downloaded
@@ -462,7 +464,7 @@ impl Setting {
     /// *move*: a reader opens the window for the marks. Where the line
     /// numbers sit comes straight after, because it too is about what a
     /// pane shows rather than how it moves.
-    pub const ALL: [Setting; 44] = [
+    pub const ALL: [Setting; 45] = [
         Self::Appearance,
         Self::Language,
         Self::ShortcutShow,
@@ -485,6 +487,8 @@ impl Setting {
         // ## E7-9
         Self::CompareAutosave,
         Self::EngineServes,
+        // D878: under the choice it belongs to.
+        Self::EngineStrata,
         Self::EngineKeep,
         Self::EngineIdle,
         // E2-dflash2
@@ -536,6 +540,7 @@ impl Setting {
             | Self::CompareSyncScroll
             | Self::CompareAutosave => Section::Compare,
             Self::EngineServes
+            | Self::EngineStrata
             | Self::EngineKeep
             | Self::EngineIdle
             | Self::EngineSpeculative
@@ -582,6 +587,7 @@ impl Setting {
             Self::CompareSyncScroll => Message::SettingsCompareSyncScrollTitle,
             Self::CompareAutosave => Message::SettingsCompareAutosaveTitle,
             Self::EngineServes => Message::SettingsEngineServesTitle,
+            Self::EngineStrata => Message::SettingsEngineStrataTitle,
             Self::EngineKeep => Message::SettingsEngineKeepTitle,
             Self::EngineIdle => Message::SettingsEngineIdleTitle,
             Self::EngineSpeculative => Message::SettingsEngineSpeculativeTitle,
@@ -641,6 +647,7 @@ impl Setting {
             Self::CompareSyncScroll => Message::SettingsCompareSyncScrollDescription,
             Self::CompareAutosave => Message::SettingsCompareAutosaveDescription,
             Self::EngineServes => Message::SettingsEngineServesDescription,
+            Self::EngineStrata => Message::SettingsEngineStrataDescription,
             Self::EngineKeep => Message::SettingsEngineKeepDescription,
             Self::EngineIdle => Message::SettingsEngineIdleDescription,
             Self::EngineSpeculative => Message::SettingsEngineSpeculativeDescription,
@@ -715,6 +722,7 @@ impl Setting {
             Self::CompareSyncScroll => Storage::Row(config::COMPARE_SYNC_SCROLL_KEY),
             Self::CompareAutosave => Storage::Row(config::COMPARE_AUTOSAVE_KEY),
             Self::EngineServes => Storage::Row(config::ENGINE_SERVES_KEY),
+            Self::EngineStrata => Storage::Row(config::ENGINE_STRATA_CONFIG_KEY),
             Self::EngineKeep => Storage::Row(config::ENGINE_LOCAL_KEEP_KEY),
             Self::EngineIdle => Storage::Row(config::ENGINE_LOCAL_IDLE_KEY),
             Self::EngineSpeculative => Storage::Row(config::ENGINE_LOCAL_SPECULATIVE_KEY),
@@ -1043,6 +1051,9 @@ pub struct Preferences {
     /// profile names an endpoint, and whether an endpoint is asked at
     /// all is not the endpoint's business.
     serves: Serves,
+    /// The `engine.strata.config` row and the model its run configuration
+    /// names, when one is named (D878). Read at launch; set up by its file.
+    strata: Option<duty::Strata>,
     /// How long the model on this machine is kept, and whether it is
     /// locked in RAM — the three `engine.local.*` rows. Read by the
     /// `EngineHost`, which is where they take effect.
@@ -1413,6 +1424,7 @@ impl Preferences {
             models_dir,
             added,
             serves,
+            strata,
             local,
             hotkeys,
             onto,
@@ -1549,6 +1561,7 @@ impl Preferences {
             staged: false,
             store,
             serves,
+            strata,
             local,
             // Asked with the scan, off this thread: registering the
             // backends loads every one of their libraries.
@@ -2357,6 +2370,12 @@ impl Preferences {
         self.serves
     }
 
+    /// The Strata run configuration the row names, when it names one
+    /// (D878).
+    pub fn strata_config(&self) -> Option<&Path> {
+        self.strata.as_ref().map(|strata| strata.config.as_path())
+    }
+
     /// The local model's three rows.
     pub fn local_policy(&self) -> LocalPolicy {
         self.local
@@ -2910,6 +2929,7 @@ impl Preferences {
                 // a chosen model is not missing, it is not looked for yet
                 // (F26, D745).
                 looked: self.models_scanned(),
+                strata: self.strata.as_ref(),
             },
             role,
             // The pin, when the command line named one. Nothing else
@@ -4486,7 +4506,7 @@ impl SettingsView {
         );
 
         let serves_select = cx.new(|cx| {
-            let choices = duty::serves_choices();
+            let choices = duty::serves_choices(serves);
             let row = engine::row_of(&choices, &serves).map(IndexPath::new);
             SelectState::new(choices, row, window, cx)
         });
@@ -4499,7 +4519,8 @@ impl SettingsView {
                 let Some(value) = value else {
                     return;
                 };
-                if let Some(serves) = engine::from_value(&duty::serves_choices(), value) {
+                let current = view.preferences.read(cx).serves;
+                if let Some(serves) = engine::from_value(&duty::serves_choices(current), value) {
                     view.preferences.update(cx, |preferences, cx| {
                         preferences.select_serves(serves, cx);
                     });
@@ -5099,7 +5120,7 @@ impl SettingsView {
         };
 
         let serves = self.preferences.read(cx).serves;
-        let choices = duty::serves_choices();
+        let choices = duty::serves_choices(serves);
         let row = engine::row_of(&choices, &serves).map(IndexPath::new);
         self.serves_select.update(cx, |select, cx| {
             select.set_items(choices, window, cx);
@@ -5393,6 +5414,7 @@ impl SettingsView {
             Setting::CompareSyncScroll => self.sync_scroll_switch(cx).into_any_element(),
             Setting::CompareAutosave => self.autosave_switch(cx).into_any_element(),
             Setting::EngineServes => self.serves_selector().into_any_element(),
+            Setting::EngineStrata => self.strata_line(cx).into_any_element(),
             Setting::EngineKeep => self.keep_choice(cx).into_any_element(),
             Setting::EngineIdle => self.idle_selector(cx).into_any_element(),
             Setting::EngineSpeculative => self.speculative_switch(cx).into_any_element(),
@@ -5793,6 +5815,19 @@ impl SettingsView {
         Select::new(&self.serves_select)
             .small()
             .menu_width(CONTROL_COLUMN)
+    }
+
+    /// The Strata engine's row (D878): set up by its run configuration and
+    /// not here, so a line saying which file, or that none is named — no
+    /// control.
+    fn strata_line(&self, cx: &Context<Self>) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        div()
+            .text_sm()
+            .text_color(muted)
+            .child(SharedString::from(strata_line(
+                self.preferences.read(cx).strata_config(),
+            )))
     }
 
     fn provider_selector(&self) -> impl IntoElement {
@@ -9470,6 +9505,27 @@ fn on_duty_line(performer: &Performer) -> (IconName, Tone, String) {
                 &args!("model" => local.display.clone()),
             ),
         ),
+        // A Strata engine on this machine (D878): never a warning either.
+        Performer::Strata(strata) => (
+            IconName::Microchip,
+            Tone::Good,
+            t_args(
+                Message::SettingsEngineStateReadyStrata,
+                &args!("config" => strata.config.display().to_string()),
+            ),
+        ),
+    }
+}
+
+/// The Strata row's line (D878): which run configuration sets it up, or
+/// that none is named.
+fn strata_line(config: Option<&Path>) -> String {
+    match config {
+        Some(config) => t_args(
+            Message::SettingsEngineStrataConfig,
+            &args!("path" => config.display().to_string()),
+        ),
+        None => t(Message::SettingsEngineStrataNone),
     }
 }
 
@@ -9502,6 +9558,12 @@ fn vacancy_line(vacancy: &Vacancy) -> (IconName, Tone, String) {
             IconName::CircleInfo,
             Tone::Quiet,
             t(Message::SettingsEngineStateStarting),
+        ),
+        // D878: chosen, and set up by a file nobody named.
+        Vacancy::StrataNotSetUp => (
+            IconName::TriangleExclamation,
+            Tone::Warn,
+            t(Message::SettingsEngineStateStrataNotSetUp),
         ),
         // E8-1: a model the person added — its fix is theirs, never a
         // download.
@@ -10419,6 +10481,41 @@ mod tests {
         );
     }
 
+    /// D878: the Strata row says which run configuration sets it up, or
+    /// that none does; the banner says a Strata engine keeps the document
+    /// on this machine, and warns when none is named.
+    #[test]
+    fn the_strata_row_and_banner_say_what_sets_it_up() {
+        let config = Path::new("/configs/qwen4.run.json");
+        assert_eq!(
+            strata_line(Some(config)),
+            t_args(
+                Message::SettingsEngineStrataConfig,
+                &args!("path" => config.display().to_string()),
+            )
+        );
+        assert_eq!(strata_line(None), t(Message::SettingsEngineStrataNone));
+
+        let (_, tone, lines) = engine_banner(
+            &Duty::assigned(Performer::Strata(duty::Strata {
+                config: config.to_owned(),
+                model_name: Some("Qwen4-35B-A3B".to_owned()),
+            })),
+            false,
+        );
+        assert_eq!(tone, Tone::Good);
+        assert_eq!(
+            lines[0],
+            t_args(
+                Message::SettingsEngineStateReadyStrata,
+                &args!("config" => config.display().to_string()),
+            )
+        );
+        let (_, tone, lines) = engine_banner(&Duty::Vacant(Vacancy::StrataNotSetUp), false);
+        assert_eq!(tone, Tone::Warn);
+        assert_eq!(lines[0], t(Message::SettingsEngineStateStrataNotSetUp));
+    }
+
     fn every_standing() -> Vec<Standing> {
         vec![
             Standing::Unsaved,
@@ -10621,6 +10718,7 @@ mod tests {
                 serves: Serves::default(),
                 speculative: true,
                 looked: true,
+                strata: None,
             },
             Role::Rewrite,
             duty::Pick::Live,
@@ -10674,6 +10772,7 @@ mod tests {
                 serves: Serves::default(),
                 speculative: true,
                 looked: true,
+                strata: None,
             },
             Role::Rewrite,
             duty::Pick::Live,
@@ -10749,6 +10848,7 @@ mod tests {
                 serves: Serves::EndpointFirst,
                 speculative: true,
                 looked: true,
+                strata: None,
             },
             Role::Rewrite,
             duty::Pick::Live,

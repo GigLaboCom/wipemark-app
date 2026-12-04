@@ -686,6 +686,8 @@ settings-engine-state-ready-local = Configured, and the document would stay on t
 # falls to this machine and the model chosen on the Models page answers
 # it. $model is the catalogue's display name, never translated.
 settings-engine-state-ready-machine = Configured, and the document would not leave this machine: { $model } runs here.
+settings-engine-state-ready-strata = Configured, and the document would not leave this machine: a Strata engine runs here, set up by { $config }.
+settings-engine-state-strata-not-set-up = A Strata engine is chosen to rewrite, and no run configuration is named for it. Name one, or choose another answer to “{ settings-engine-serves-title }”.
 # The role fell to this machine and the model chosen for it is not on
 # the disk. Deliberately not a warning: nothing is broken, something is
 # unfinished.
@@ -736,6 +738,11 @@ settings-engine-serves-machine = This machine
 settings-engine-serves-endpoint = The endpoint
 settings-engine-serves-machine-first = Machine, then endpoint
 settings-engine-serves-endpoint-first = Endpoint, then machine
+settings-engine-serves-strata = A Strata engine on this machine
+settings-engine-strata-title = Strata engine
+settings-engine-strata-description = Used when “{ settings-engine-serves-title }” is a Strata engine: an engine program on this machine, started from the run configuration Strata’s own launcher writes, and spoken to directly. It is set up by that file, not on this page.
+settings-engine-strata-config = Set up by its run configuration: { $path }
+settings-engine-strata-none = Not set up: no run configuration is named.
 # $reason is the sentence describing what the first choice could not do.
 settings-engine-state-second-choice = Answering because the first choice cannot: { $reason }
 
@@ -1886,6 +1893,7 @@ cli-rewrite-needs-app-fallback = The model chosen for rewriting is not on this m
 cli-rewrite-no-model = No model on this machine is chosen for rewriting. Download one with wipemark-cli models pull and choose it on the application's Models page, or start the application with an endpoint on duty. Nothing was rewritten.
 cli-rewrite-model-not-here = The model chosen for rewriting, { $id }, is not on this machine whole; wipemark-cli models pull { $id } fetches it. Nothing was rewritten.
 cli-rewrite-added-model-not-here = The model chosen for rewriting, { $id }, is one you added, and its file has changed or is gone; wipemark-cli models verify { $id } says which. Nothing was rewritten.
+cli-rewrite-strata-not-set-up = Rewriting is set to use a Strata engine, and no run configuration is named for it. Name one in the application's settings, or choose another answer to who rewrites. Nothing was rewritten.
 cli-rewrite-unavailable = Nothing was rewritten: { $reason }
 cli-rewrite-failed = Nothing was rewritten: the job failed ({ $reason }).
 cli-rewrite-cancelled = Cancelled. Nothing was written.
