@@ -191,17 +191,20 @@ mod native {
     }
 
     /// The profile's output directory (`target/debug`): `OUT_DIR` is
-    /// `<profile>/build/<package>-<hash>/out`. Cargo puts a build script's
-    /// link-search directories on a test's loader path only when they are
-    /// under it, which is why the prebuilt cache lives there. `None` for a
-    /// layout cargo does not produce today.
+    /// `<profile>/build/<package>/<hash>/out` since cargo 1.100's build
+    /// directory layout, and was `<profile>/build/<package>-<hash>/out`
+    /// before. Cargo puts a build script's link-search directories on a
+    /// test's loader path only when they are under it, which is why the
+    /// prebuilt cache lives there, and Windows' DLLs are copied into it.
+    /// `None` for a layout cargo does not produce.
     pub fn profile_dir(out_dir: &Path) -> Option<PathBuf> {
-        let build = out_dir.parent()?.parent()?;
-        if build.file_name()? == "build" {
-            build.parent().map(Path::to_path_buf)
-        } else {
-            None
-        }
+        out_dir
+            .ancestors()
+            .skip(2)
+            .take(2)
+            .find(|dir| dir.file_name().is_some_and(|name| name == "build"))
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
     }
 
     /// Link lines, the rpath, the cfg and the backends directory — the

@@ -3,7 +3,8 @@
 # CMake's own Release flags (E2-5 I7).
 #
 # Usage: scripts/check-msvc-flags.sh <wipemark-llama-sys build-script stderr>
-#        (target/debug/build/wipemark-llama-sys-*/stderr of a source build)
+#        (target/debug/build/wipemark-llama-sys/*/stderr of a source build;
+#        wipemark-llama-sys-*/stderr before cargo 1.100)
 #
 # The `cmake` crate prints every command it runs ("running: ...") to the
 # build script's stderr. Under

@@ -181,5 +181,6 @@ jobs:
       # `-nologo -MD -Brepro` alone in their place.
       - name: the MSVC Release flags, read back
         run: |
-          err=$(grep -l '^running: .*cmake' target/debug/build/wipemark-llama-sys-*/stderr | head -1)
+          # `build/<package>/<hash>/` since cargo 1.100, `build/<package>-<hash>/` before.
+          err=$(grep -ls '^running: .*cmake' target/debug/build/wipemark-llama-sys{-*,/*}/stderr | head -1)
           scripts/check-msvc-flags.sh "$err"
