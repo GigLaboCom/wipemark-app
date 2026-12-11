@@ -191,17 +191,20 @@ mod native {
     }
 
     /// The profile's output directory (`target/debug`): `OUT_DIR` is
-    /// `<profile>/build/<package>-<hash>/out`. Cargo puts a build script's
-    /// link-search directories on a test's loader path only when they are
-    /// under it, which is why the prebuilt cache lives there. `None` for a
-    /// layout cargo does not produce today.
+    /// `<profile>/build/<package>/<hash>/out` since cargo 1.100's build
+    /// directory layout, and was `<profile>/build/<package>-<hash>/out`
+    /// before. Cargo puts a build script's link-search directories on a
+    /// test's loader path only when they are under it, which is why the
+    /// prebuilt cache lives there, and Windows' DLLs are copied into it.
+    /// `None` for a layout cargo does not produce.
     pub fn profile_dir(out_dir: &Path) -> Option<PathBuf> {
-        let build = out_dir.parent()?.parent()?;
-        if build.file_name()? == "build" {
-            build.parent().map(Path::to_path_buf)
-        } else {
-            None
-        }
+        out_dir
+            .ancestors()
+            .skip(2)
+            .take(2)
+            .find(|dir| dir.file_name().is_some_and(|name| name == "build"))
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
     }
 
     /// Link lines, the rpath, the cfg and the backends directory — the
@@ -277,8 +280,10 @@ mod native {
     /// Windows has no rpath: an executable finds a DLL beside itself or on
     /// `PATH`. Copy `ggml.dll`, `ggml-base.dll` and `llama.dll` into the
     /// directories cargo writes executables to — `<profile>/` (binaries),
-    /// `deps/` (tests), `examples/` — which is what a packaged build will do
-    /// beside its own executable (E10). A copy that fails (a running
+    /// `deps/` (tests, before cargo 1.100 put them under
+    /// `build/<package>/<hash>/out`, out of reach; `cargo test` puts the
+    /// cache on `PATH` for them), `examples/` — which is what a packaged
+    /// build will do beside its own executable (E10). A copy that fails (a running
     /// program holds the DLL) is a warning: the one already there is the
     /// same file unless the pin moved.
     fn copy_dlls(dll_dir: &Path, out_dir: &Path) {

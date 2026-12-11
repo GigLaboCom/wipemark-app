@@ -183,7 +183,7 @@
 //! refusal is one a person reaches only from the command line.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -504,6 +504,14 @@ impl Grain {
 struct Opened(HashMap<u64, AnyWindowHandle>);
 
 impl Global for Opened {}
+
+/// The rows whose window is asked for and not open yet: GPUI opens a
+/// window on the next turn of its loop (gpui-pre 0.3.16), and a second ask
+/// in between would open a second window on the same row.
+#[derive(Default)]
+struct Opening(HashSet<u64>);
+
+impl Global for Opening {}
 
 /// Bind ⌘W and ⌘S inside the window. Called once from `main`, after
 /// `gpui_component::init`.
@@ -964,6 +972,12 @@ fn open_with(
 ) {
     let mut replacing = None;
     if let Some(key) = key {
+        if cx
+            .try_global::<Opening>()
+            .is_some_and(|opening| opening.0.contains(&key))
+        {
+            return;
+        }
         let already = cx
             .try_global::<Opened>()
             .and_then(|opened| opened.0.get(&key).copied())
@@ -1006,7 +1020,10 @@ fn open_with(
         }
         None => place(main, cx),
     };
-    let opened = cx.open_window(
+    if let Some(key) = key {
+        cx.default_global::<Opening>().0.insert(key);
+    }
+    let opening = cx.open_window(
         window_options(bounds, screen.as_ref()),
         move |window, cx| {
             #[cfg(target_os = "linux")]
@@ -1018,24 +1035,35 @@ fn open_with(
         },
     );
 
-    match opened {
-        Ok(window) => {
+    // GPUI opens a window on the next turn of its loop (gpui-pre 0.3.16):
+    // what needs the window waits for it here.
+    cx.spawn(async move |cx| {
+        let opened = opening.await;
+        cx.update(|cx| {
             if let Some(key) = key {
-                cx.default_global::<Opened>()
-                    .0
-                    .insert(key, AnyWindowHandle::from(window));
+                cx.default_global::<Opening>().0.remove(&key);
             }
-            cx.activate(true);
-            // The old one after the new: it held nothing to lose, and GPUI
-            // ends a Linux process when its last window closes.
-            if let Some((handle, _)) = replacing {
-                if let Err(error) = handle.update(cx, |_, window, _| window.remove_window()) {
-                    tracing::warn!(%error, "could not close the Compare window it replaced");
+            match opened {
+            Ok(window) => {
+                if let Some(key) = key {
+                    cx.default_global::<Opened>()
+                        .0
+                        .insert(key, AnyWindowHandle::from(window));
+                }
+                cx.activate(true);
+                // The old one after the new: it held nothing to lose, and
+                // GPUI ends a Linux process when its last window closes.
+                if let Some((handle, _)) = replacing {
+                    if let Err(error) = handle.update(cx, |_, window, _| window.remove_window()) {
+                        tracing::warn!(%error, "could not close the Compare window it replaced");
+                    }
                 }
             }
-        }
-        Err(error) => tracing::warn!(%error, "could not open the Compare window"),
-    }
+            Err(error) => tracing::warn!(%error, "could not open the Compare window"),
+            }
+        });
+    })
+    .detach();
 }
 
 /// The Compare window's options: at `bounds` on `screen`.
@@ -9157,6 +9185,42 @@ mod tests {
             "an edit\n",
             "the edit was lost"
         );
+    }
+
+    /// GPUI opens a window on the next turn of its loop (gpui-pre 0.3.16),
+    /// so a second ask for the same row before the first window is open
+    /// sees no window yet. It opens nothing: one row, one window. Take the
+    /// `Opening` check out of `open_with` and this is red.
+    #[gpui::test]
+    fn two_asks_before_the_window_opens_open_one(cx: &mut TestAppContext) {
+        struct Main;
+        impl Render for Main {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        cx.update(gpui_component::init);
+        let main: AnyWindowHandle = cx.add_window(|_, _| Main).into();
+        let subject = || of(Handed::Text(MARKED.to_owned()));
+        let before = cx.windows().len();
+        cx.update(|cx| {
+            for _ in 0..2 {
+                open_with(
+                    Some(9),
+                    subject(),
+                    Comparison::default(),
+                    None,
+                    None,
+                    main,
+                    Forward::Activate,
+                    cx,
+                );
+            }
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), before + 1, "two windows on one row");
+        let (window, _) = open_on(cx, 9);
+        assert!(cx.windows().contains(&window));
     }
 
     /// D592 in this window: the title bar's close, under client-side

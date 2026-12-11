@@ -1784,7 +1784,7 @@ fn main() -> std::process::ExitCode {
             let kept_home = homes.kept.clone();
             let keep_for = stored.retention.keep_for;
             let beacon_at_quit = beacon.clone();
-            let opened = cx.open_window(main_window_options(bounds), move |window, cx| {
+            let opening = cx.open_window(main_window_options(bounds), move |window, cx| {
                 #[cfg(target_os = "linux")]
                 crate::x11::give_icon(window);
                 // After `gpui_component::init`, which hard-sets Light,
@@ -1867,40 +1867,47 @@ fn main() -> std::process::ExitCode {
                 cx.new(|cx| Root::new(shell, window, cx))
             });
 
-            let window = match opened {
-                Ok(window) => window,
-                Err(error) => {
-                    tracing::error!(%error, "failed to open the main window");
-                    return;
-                }
-            };
-            cx.activate(true);
+            // GPUI opens a window on the next turn of its loop (gpui-pre
+            // 0.3.16): what needs the window waits for it here.
+            cx.spawn(async move |cx| {
+                let opened = opening.await;
+                cx.update(move |cx| {
+                    let window = match opened {
+                        Ok(window) => window,
+                        Err(error) => {
+                            tracing::error!(%error, "failed to open the main window");
+                            return;
+                        }
+                    };
+                    cx.activate(true);
 
-            let Some(preferences) = preferences_slot.take() else {
-                // Unreachable: the builder above fills the slot, and it
-                // ran, because `opened` was `Ok`. Logged rather than
-                // asserted — a window that is already on screen is not
-                // improved by panicking beside it.
-                tracing::error!("the preferences did not come back out of the window builder");
-                return;
-            };
+                    let Some(preferences) = preferences_slot.take() else {
+                        // Unreachable: the builder above fills the slot, and it
+                        // ran, because `opened` was `Ok`. Logged rather than
+                        // asserted — a window that is already on screen is not
+                        // improved by panicking beside it.
+                        tracing::error!(
+                            "the preferences did not come back out of the window builder"
+                        );
+                        return;
+                    };
 
-            // The first window is up: what an update left goes (D786, D787).
-            update::tidy(cx);
-            install_shortcut(window, preferences.clone(), cx);
-            install_tray(preference, window, preferences.clone(), cx);
-            install_hotkeys(window, preferences.clone(), cx);
-            take_beacon_at_quit(beacon_at_quit, cx);
-            #[cfg(unix)]
-            if let Some(listening) = listening {
-                answer_summonses(listening, window, preferences.clone(), cx);
-            }
+                    // The first window is up: what an update left goes (D786, D787).
+                    update::tidy(cx);
+                    install_shortcut(window, preferences.clone(), cx);
+                    install_tray(preference, window, preferences.clone(), cx);
+                    install_hotkeys(window, preferences.clone(), cx);
+                    take_beacon_at_quit(beacon_at_quit, cx);
+                    #[cfg(unix)]
+                    if let Some(listening) = listening {
+                        answer_summonses(listening, window, preferences.clone(), cx);
+                    }
 
-            // Kept copies past their period go once a launch, by the
-            // time in their own names — off this thread, because a
-            // removal is a walk of a folder that can be anywhere.
-            let kept = kept_home.clone();
-            cx.background_executor()
+                    // Kept copies past their period go once a launch, by the
+                    // time in their own names — off this thread, because a
+                    // removal is a walk of a folder that can be anywhere.
+                    let kept = kept_home.clone();
+                    cx.background_executor()
                 .spawn(async move {
                     if let Err(error) = clean::sweep(&kept, keep_for, chrono::Utc::now()) {
                         tracing::warn!(error = ?error.kind(), "sweeping kept copies failed");
@@ -1908,47 +1915,50 @@ fn main() -> std::process::ExitCode {
                 })
                 .detach();
 
-            // Before Settings, so that a launch asking for both ends
-            // up with the window somebody asked to *read* in front.
-            if launch.panel {
-                panel::show(&preferences, cx);
-            }
+                    // Before Settings, so that a launch asking for both ends
+                    // up with the window somebody asked to *read* in front.
+                    if launch.panel {
+                        panel::show(&preferences, cx);
+                    }
 
-            // One window per path, examined on the way in the way a
-            // drop is. Not through the queue: the window is its own
-            // surface, and a check of it should not depend on a row.
-            for path in &launch.compare {
-                compare::open(
-                    None,
-                    compare::Subject {
-                        handed: wipemark_intake::Handed::Path(path.clone()),
-                        intake: None,
-                        made: compare::Made::Cleaned,
-                    },
-                    preferences.read(cx).comparison(),
-                    // No row: a save is a row of the window's own (D412).
-                    None,
-                    Some(preferences.clone()),
-                    AnyWindowHandle::from(window),
-                    cx,
-                );
-            }
+                    // One window per path, examined on the way in the way a
+                    // drop is. Not through the queue: the window is its own
+                    // surface, and a check of it should not depend on a row.
+                    for path in &launch.compare {
+                        compare::open(
+                            None,
+                            compare::Subject {
+                                handed: wipemark_intake::Handed::Path(path.clone()),
+                                intake: None,
+                                made: compare::Made::Cleaned,
+                            },
+                            preferences.read(cx).comparison(),
+                            // No row: a save is a row of the window's own (D412).
+                            None,
+                            Some(preferences.clone()),
+                            AnyWindowHandle::from(window),
+                            cx,
+                        );
+                    }
 
-            if let Some(section) = launch.settings {
-                // Straight to `open` rather than through the action:
-                // this is not inside any window's update, so there is
-                // nothing to defer around — see `install_shortcut` for
-                // the case where there is. `MainWindow`, because the
-                // main window is what this one should be centred over
-                // the first time it is opened on a screen.
-                settings::open(
-                    &preferences,
-                    AnyWindowHandle::from(window),
-                    Origin::MainWindow,
-                    Some(section),
-                    cx,
-                );
-            }
+                    if let Some(section) = launch.settings {
+                        // Straight to `open` rather than through the action:
+                        // this is not inside any window's update, so there is
+                        // nothing to defer around — see `install_shortcut` for
+                        // the case where there is. `MainWindow`, because the
+                        // main window is what this one should be centred over
+                        // the first time it is opened on a screen.
+                        settings::open(
+                            &preferences,
+                            AnyWindowHandle::from(window),
+                            Origin::MainWindow,
+                            Some(section),
+                            cx,
+                        );
+                    }
+                });
+            })
+            .detach();
         });
     std::process::ExitCode::SUCCESS
 }
