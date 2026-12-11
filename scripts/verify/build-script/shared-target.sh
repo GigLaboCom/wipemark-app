@@ -56,7 +56,7 @@ CARGO_TARGET_DIR=$TARGET cargo check -p wipemark-app --locked --quiet 2>&1 | gre
 status=${PIPESTATUS[0]}
 
 # `build/<package>/<hash>/` since cargo 1.100, `build/<package>-<hash>/` before.
-generated=$(ls -t "$TARGET"/debug/build/wipemark-app{-*,/*}/out/icons_generated.rs 2>/dev/null | head -1)
+generated=$(ls -t "$TARGET"/debug/build/wipemark-app{-*,/*}/out/icons_generated.rs 2>/dev/null | head -1 || true)
 total=$(grep -c 'include_str!' "$generated")
 here=$(grep -c "include_str!(\"$ROOT/apps/wipemark-app/assets/icons/" "$generated")
 echo "icons: $here of $total point into $ROOT/apps/wipemark-app/assets/icons"

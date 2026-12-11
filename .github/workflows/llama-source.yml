@@ -167,7 +167,8 @@ jobs:
       - name: a test binary starts with only the copied DLLs
         run: |
           ls target/debug/llama.dll target/debug/ggml.dll target/debug/ggml-base.dll
-          exe=$(ls -t target/debug/build/wipemark-llama/*/out/native-*.exe target/debug/deps/native-*.exe 2>/dev/null | head -1)
+          # One of the two globs matches nothing, and ls says so in its status.
+          exe=$(ls -t target/debug/build/wipemark-llama/*/out/native-*.exe target/debug/deps/native-*.exe 2>/dev/null | head -1 || true)
           test -n "$exe"
           PATH="$PWD/target/debug" "$exe" the_runtime_reports_at_least_the_cpu_backend --nocapture
 
@@ -187,5 +188,6 @@ jobs:
       - name: the MSVC Release flags, read back
         run: |
           # `build/<package>/<hash>/` since cargo 1.100, `build/<package>-<hash>/` before.
-          err=$(grep -ls '^running: .*cmake' target/debug/build/wipemark-llama-sys{-*,/*}/stderr | head -1)
+          err=$(grep -ls '^running: .*cmake' target/debug/build/wipemark-llama-sys{-*,/*}/stderr | head -1 || true)
+          test -n "$err"
           scripts/check-msvc-flags.sh "$err"
