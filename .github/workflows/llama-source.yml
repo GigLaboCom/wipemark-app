@@ -158,13 +158,18 @@ jobs:
         run: cargo test -p wipemark-llama-sys -p wipemark-llama --features wipemark-llama/native --locked -- --nocapture
 
       # Windows has no rpath: build.rs copies the three DLLs beside cargo's
-      # executables. A test binary run with an empty PATH proves it (cargo
-      # test puts the cache on PATH, so the step above cannot).
-      - name: a test binary starts without cargo's PATH
+      # executables. A test binary run with PATH cut down to the profile
+      # directory, where they are copied, proves it (cargo test puts the
+      # cache on PATH, so the step above cannot). Since cargo 1.100 a test
+      # binary is built under `build/<package>/<hash>/out`, where no build
+      # script can reach, no longer in `deps` beside the DLLs; the program
+      # itself is still `target/debug/wipemark.exe` (standalone.rs, gate.yml).
+      - name: a test binary starts with only the copied DLLs
         run: |
-          ls target/debug/deps/llama.dll target/debug/deps/ggml.dll target/debug/deps/ggml-base.dll
-          exe=$(ls -t target/debug/deps/native-*.exe | head -1)
-          PATH= "$exe" the_runtime_reports_at_least_the_cpu_backend --nocapture
+          ls target/debug/llama.dll target/debug/ggml.dll target/debug/ggml-base.dll
+          exe=$(ls -t target/debug/build/wipemark-llama/*/out/native-*.exe target/debug/deps/native-*.exe 2>/dev/null | head -1)
+          test -n "$exe"
+          PATH="$PWD/target/debug" "$exe" the_runtime_reports_at_least_the_cpu_backend --nocapture
 
       - name: Fetch llama.cpp at the pin
         run: crates/wipemark-llama-sys/vendor/fetch.sh

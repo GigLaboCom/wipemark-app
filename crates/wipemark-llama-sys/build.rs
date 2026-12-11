@@ -280,8 +280,10 @@ mod native {
     /// Windows has no rpath: an executable finds a DLL beside itself or on
     /// `PATH`. Copy `ggml.dll`, `ggml-base.dll` and `llama.dll` into the
     /// directories cargo writes executables to — `<profile>/` (binaries),
-    /// `deps/` (tests), `examples/` — which is what a packaged build will do
-    /// beside its own executable (E10). A copy that fails (a running
+    /// `deps/` (tests, before cargo 1.100 put them under
+    /// `build/<package>/<hash>/out`, out of reach; `cargo test` puts the
+    /// cache on `PATH` for them), `examples/` — which is what a packaged
+    /// build will do beside its own executable (E10). A copy that fails (a running
     /// program holds the DLL) is a warning: the one already there is the
     /// same file unless the pin moved.
     fn copy_dlls(dll_dir: &Path, out_dir: &Path) {
