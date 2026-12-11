@@ -103,7 +103,13 @@ else
     }
     mv "$zip.part" "$zip"
     rm -rf "$nsis"
-    unzip -q "$zip" -d "$repo/target/nsis"
+    # windows-latest's Git Bash had no unzip (run 48779986262); the bsdtar
+    # Windows ships in System32 reads a zip.
+    if command -v unzip >/dev/null; then
+      unzip -q "$zip" -d "$repo/target/nsis"
+    else
+      "${SYSTEMROOT:-C:/Windows}/System32/tar.exe" -xf "$(cygpath -w "$zip")" -C "$(cygpath -w "$repo/target/nsis")"
+    fi
   fi
   makensis="$nsis/makensis.exe"
 fi
