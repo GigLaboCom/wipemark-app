@@ -44,14 +44,14 @@ installed it only warns; CI scans the whole history with the same config
 either way.
 
 `sync` matters because the URL has moved more than once. Today it points at
-upstream **`longbridge/gpui-kit`**, branch `main`, at one commit: every pull
-request of ours is merged there. Nothing of ours is carried in it.
+upstream **`longbridge/gpui-kit`**, branch `main`, at one commit — today the
+release `v0.13.0`: every pull request of ours is merged there. Nothing of ours is carried in it.
 [dev/architecture/gpui-pin.md](dev/architecture/gpui-pin.md) has every
 move and why.
 
 **GPUI itself** comes from crates.io: the **`gpui-pre`** snapshots of Zed's
 GPUI crates that gpui-kit's maintainer publishes, at **exactly** the version
-the component's manifest pins (`=0.3.14` today). The root `Cargo.toml` pins
+the component's manifest pins (`=0.3.16` today). The root `Cargo.toml` pins
 the same exact versions, so the graph holds one GPUI by construction.
 `scripts/check-gpui-pin.sh` is the gate, and CI runs it: exact pins, equal
 to the component's, one copy of each `gpui-pre*` crate in the lock, no zed
@@ -123,7 +123,7 @@ the same comment density, the same naming, the same idiom.
 
 ### System dependencies
 
-The toolchain is pinned in `rust-toolchain.toml` (stable 1.98.0, with
+The toolchain is pinned in `rust-toolchain.toml` (stable 1.100.1, with
 clippy and rustfmt). The formatting gate needs a nightly rustfmt once:
 
 ```sh

@@ -271,12 +271,13 @@ import tomllib
 import urllib.request
 
 NAME = "gpui-pre-linux"
-# The sha256 of the published gpui-pre-linux-0.3.14.crate — what crates.io's
-# index holds for it (D621; 0.3.12's, 54bab418…167df, until the move to
-# gpui-kit main; 0.3.8's, b1131746…720e, until the bump to 0.3.12).
+# The sha256 of the published gpui-pre-linux-0.3.16.crate — what crates.io's
+# index holds for it (D621; 0.3.14's, 9515d52d…90f4a1, until the move to
+# gpui-kit 0.13; 0.3.12's, 54bab418…167df, until the move to gpui-kit main;
+# 0.3.8's, b1131746…720e, until the bump to 0.3.12).
 # A bump of the snapshot moves the carried crate or drops it; it never moves
 # alone.
-PUBLISHED = {"0.3.14": "9515d52d8378c5dda95b3b2536d3d05ea2431bc25d1d8bb4cdeb32f21090f4a1"}
+PUBLISHED = {"0.3.16": "19d6edadbc622a7421c08ba17b2b75a6dcc8a31947f9ec34dca5aeb96ce8d662"}
 
 ROOT = os.environ["ROOT_MANIFEST"]
 DIR = os.environ["CARRIED_DIR"]

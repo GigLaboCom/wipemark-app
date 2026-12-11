@@ -179,6 +179,14 @@ struct Opened(AnyWindowHandle);
 
 impl Global for Opened {}
 
+/// Set from the moment the panel is asked for until its window is open:
+/// GPUI opens a window on the next turn of its loop (gpui-pre 0.3.16), and
+/// a second summons in between would open a second panel.
+#[derive(Default)]
+struct Opening(bool);
+
+impl Global for Opening {}
+
 /// How many panel views are alive: one while the panel is on screen, none
 /// once it is gone, however it went — the menu item, the system-wide
 /// shortcut, Escape, its close. A count rather than a flag, so a panel
@@ -329,6 +337,9 @@ pub(crate) fn window_options(
 /// Already open is a no-op that brings it forward: it is one window,
 /// and a second one would be a second answer to "where does it go".
 pub fn show(preferences: &Entity<Preferences>, cx: &mut App) {
+    if cx.try_global::<Opening>().is_some_and(|opening| opening.0) {
+        return;
+    }
     if let Some(open) = cx.try_global::<Opened>() {
         let handle = open.0;
         if cx.windows().contains(&handle) {
@@ -361,7 +372,8 @@ pub fn show(preferences: &Entity<Preferences>, cx: &mut App) {
     });
 
     let held = preferences.clone();
-    let opened = cx.open_window(window_options(bounds, display), move |window, cx| {
+    cx.set_global(Opening(true));
+    let opening = cx.open_window(window_options(bounds, display), move |window, cx| {
         #[cfg(target_os = "linux")]
         crate::x11::give_icon(window);
         // A summoned panel is placed, never maximized: no maximize button
@@ -376,33 +388,49 @@ pub fn show(preferences: &Entity<Preferences>, cx: &mut App) {
         cx.new(|cx| Root::new(view, window, cx))
     });
 
-    match opened {
-        Ok(window) => {
-            let handle = AnyWindowHandle::from(window);
-            cx.set_global(Opened(handle));
-            preferences.update(cx, |preferences, cx| {
-                preferences.panel_opened(handle, cx);
-            });
-            #[cfg(target_os = "linux")]
-            if let Some(screen) = screen {
-                placed_by_the_window_manager(handle, screen, bounds, preferences.clone(), cx);
+    // GPUI opens a window on the next turn of its loop (gpui-pre 0.3.16):
+    // what needs the window waits for it here.
+    let preferences = preferences.clone();
+    cx.spawn(async move |cx| {
+        let opened = opening.await;
+        cx.update(move |cx| {
+            cx.set_global(Opening(false));
+            match opened {
+                Ok(window) => {
+                    let handle = AnyWindowHandle::from(window);
+                    cx.set_global(Opened(handle));
+                    preferences.update(cx, |preferences, cx| {
+                        preferences.panel_opened(handle, cx);
+                    });
+                    #[cfg(target_os = "linux")]
+                    if let Some(screen) = screen {
+                        placed_by_the_window_manager(
+                            handle,
+                            screen,
+                            bounds,
+                            preferences.clone(),
+                            cx,
+                        );
+                    }
+                    // On macOS [`afloat`] puts it in front and gives it the
+                    // keyboard without this (D736, D738).
+                    if summon_activates(Platform::THIS) {
+                        cx.activate(true);
+                    }
+                }
+                Err(error) => {
+                    // Nothing is going to report that rectangle now, and a
+                    // stale one would make the next move that happens to land
+                    // there look like ours.
+                    preferences.update(cx, |preferences, _| {
+                        preferences.we_placed_it(None);
+                    });
+                    tracing::warn!(%error, "could not open the panel");
+                }
             }
-            // On macOS [`afloat`] puts it in front and gives it the
-            // keyboard without this (D736, D738).
-            if summon_activates(Platform::THIS) {
-                cx.activate(true);
-            }
-        }
-        Err(error) => {
-            // Nothing is going to report that rectangle now, and a
-            // stale one would make the next move that happens to land
-            // there look like ours.
-            preferences.update(cx, |preferences, _| {
-                preferences.we_placed_it(None);
-            });
-            tracing::warn!(%error, "could not open the panel");
-        }
-    }
+        });
+    })
+    .detach();
 }
 
 /// Make the panel float over everything, stay where it is when the

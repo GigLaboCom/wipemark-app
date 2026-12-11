@@ -10133,6 +10133,12 @@ fn open_with(
     forward: Forward,
     cx: &mut App,
 ) {
+    if cx.try_global::<Opening>().is_some_and(|opening| opening.0) {
+        // Asked for and not open yet: GPUI opens a window on the next
+        // turn of its loop (gpui-pre 0.3.16), and a second ask in between
+        // would open a second Settings window.
+        return;
+    }
     if let Some(open) = cx.try_global::<Opened>() {
         let handle = open.window;
         let view = open.view.clone();
@@ -10169,10 +10175,15 @@ fn open_with(
                     // The new window first: GPUI ends a Linux process when
                     // its last window closes, and with the main window
                     // closed under Wayland this one is the last.
-                    open_new(preferences, main, origin, Some(section), Some(kept), cx);
-                    if let Err(error) = handle.update(cx, |_, window, _| window.remove_window()) {
-                        tracing::warn!(%error, "could not close the Settings window it replaced");
-                    }
+                    let replacing = Replacing { handle, kept };
+                    open_new(
+                        preferences,
+                        main,
+                        origin,
+                        Some(section),
+                        Some(replacing),
+                        cx,
+                    );
                     return;
                 }
                 // Something typed would go with the window: it stays, and
@@ -10191,6 +10202,21 @@ fn open_with(
     open_new(preferences, main, origin, at, None, cx);
 }
 
+/// Set from the moment a Settings window is asked for until it is open.
+#[derive(Default)]
+struct Opening(bool);
+
+impl Global for Opening {}
+
+/// A Settings window being replaced by a new one (D596): the screen and
+/// rectangle it had, and its handle, closed once the new one is open —
+/// GPUI ends a Linux process when its last window closes, and with the
+/// main window closed under Wayland this one is the last.
+struct Replacing {
+    handle: AnyWindowHandle,
+    kept: (Option<Screen>, Bounds<Pixels>),
+}
+
 /// Open a Settings window — where [`place`] puts it, or, for one that
 /// replaces a window being brought forward, at `kept`: the screen and
 /// the rectangle that window had, as it would have remembered them.
@@ -10199,9 +10225,13 @@ fn open_new(
     main: AnyWindowHandle,
     origin: Origin,
     at: Option<Section>,
-    kept: Option<(Option<Screen>, Bounds<Pixels>)>,
+    replacing: Option<Replacing>,
     cx: &mut App,
 ) {
+    let (kept, replaced) = match replacing {
+        Some(Replacing { handle, kept }) => (Some(kept), Some(handle)),
+        None => (None, None),
+    };
     let (screen, bounds) = match kept {
         Some(kept) => kept,
         None => {
@@ -10218,7 +10248,8 @@ fn open_new(
         std::rc::Rc::default();
     let slot = view_slot.clone();
 
-    let opened = cx.open_window(
+    cx.set_global(Opening(true));
+    let opening = cx.open_window(
         window_options(bounds, screen.as_ref()),
         move |window, cx| {
             #[cfg(target_os = "linux")]
@@ -10230,25 +10261,44 @@ fn open_new(
         },
     );
 
-    match (opened, view_slot.take()) {
-        (Ok(window), Some(view)) => {
-            cx.set_global(Opened {
-                window: window.into(),
-                view,
-            });
-            // Under X11 the window manager opens it where it opens every
-            // new window; this asks for the rectangle above (D613).
-            screen::settle_opened(window.into(), bounds, cx);
-        }
-        (Ok(_), None) => {
-            // Unreachable: the builder ran, because `opened` is `Ok`.
-            // Logged rather than asserted, for the reason `main` logs
-            // the same case — a window that is on screen is not
-            // improved by a panic beside it.
-            tracing::error!("the Settings view did not come back out of the window builder");
-        }
-        (Err(error), _) => tracing::warn!(%error, "could not open the Settings window"),
-    }
+    // GPUI opens a window on the next turn of its loop (gpui-pre 0.3.16):
+    // what needs the window waits for it here.
+    cx.spawn(async move |cx| {
+        let opened = opening.await;
+        cx.update(|cx| {
+            cx.set_global(Opening(false));
+            match (opened, view_slot.take()) {
+                (Ok(window), Some(view)) => {
+                    cx.set_global(Opened {
+                        window: window.into(),
+                        view,
+                    });
+                    // Under X11 the window manager opens it where it opens
+                    // every new window; this asks for the rectangle above
+                    // (D613).
+                    screen::settle_opened(window.into(), bounds, cx);
+                }
+                (Ok(_), None) => {
+                    // Unreachable: the builder ran, because `opened` is
+                    // `Ok`. Logged rather than asserted, for the reason
+                    // `main` logs the same case — a window that is on
+                    // screen is not improved by a panic beside it.
+                    tracing::error!(
+                        "the Settings view did not come back out of the window builder"
+                    );
+                }
+                (Err(error), _) => tracing::warn!(%error, "could not open the Settings window"),
+            }
+            // The old one after the new, whether or not the new one opened:
+            // it was asked to go.
+            if let Some(handle) = replaced {
+                if let Err(error) = handle.update(cx, |_, window, _| window.remove_window()) {
+                    tracing::warn!(%error, "could not close the Settings window it replaced");
+                }
+            }
+        });
+    })
+    .detach();
 }
 
 /// The Settings window's options: at `bounds` on `screen`.
@@ -13096,6 +13146,14 @@ mod tests {
                     cx,
                 )
             });
+            // The old window goes only once the new one is open (gpui-pre
+            // 0.3.16 opens it on the next turn of the loop): with the main
+            // window closed under Wayland it is the last, and GPUI ends a
+            // Linux process when its last window closes.
+            assert!(
+                main.update(|_, cx| cx.windows().contains(&before)),
+                "round {round}: the window it replaces went before the new one opened"
+            );
             main.run_until_parked();
             let (after, view) = the_open_one(main);
             assert_ne!(after, before, "round {round}: the window was not reopened");
@@ -13107,6 +13165,39 @@ mod tests {
             assert_eq!(section, Section::Mcp, "round {round}: the section was lost");
             assert_eq!(bounds, rect, "round {round}: the rectangle moved or grew");
         }
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// GPUI opens a window on the next turn of its loop (gpui-pre 0.3.16),
+    /// so a second ask before the first window is open sees none yet. It
+    /// opens nothing: there is one Settings window. Take the `Opening`
+    /// check out of `open_with` and this is red.
+    #[gpui::test]
+    fn two_asks_before_the_window_opens_open_one(cx: &mut gpui::TestAppContext) {
+        let root = scratch_root("two-asks");
+        cx.update(gpui_component::init);
+        cx.update(crate::dialog::init);
+        let (preferences, main) = added_bench(cx, &root);
+        let main_window = main.update(|window, _| window.window_handle());
+        let before = main.update(|_, cx| cx.windows().len());
+        main.update(|_, cx| {
+            for _ in 0..2 {
+                open_with(
+                    &preferences,
+                    main_window,
+                    Origin::MainWindow,
+                    None,
+                    Forward::Activate,
+                    cx,
+                );
+            }
+        });
+        main.run_until_parked();
+        assert_eq!(
+            main.update(|_, cx| cx.windows().len()),
+            before + 1,
+            "two Settings windows"
+        );
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -13319,12 +13410,15 @@ mod tests {
         // The panel, open at the bottom right of the landscape shape.
         let opened_at = placement::at(Zone::BottomRight, panel::SIZE, landscape.screen.visible);
         assert_eq!(opened_at, rect(1092.0, 722.0));
-        let window = vcx
-            .update(|_, cx| {
-                cx.open_window(panel::window_options(opened_at, None), |_, cx| {
-                    cx.new(|_| gpui::EmptyView)
-                })
+        let opening = vcx.update(|_, cx| {
+            cx.open_window(panel::window_options(opened_at, None), |_, cx| {
+                cx.new(|_| gpui::EmptyView)
             })
+        });
+        let window = vcx
+            .foreground_executor()
+            .clone()
+            .block_test(opening)
             .expect("the panel's window");
         preferences.update(vcx, |preferences, cx| {
             preferences.panel_opened(window.into(), cx);
