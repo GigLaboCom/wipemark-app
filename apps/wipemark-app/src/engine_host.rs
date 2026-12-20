@@ -600,13 +600,13 @@ pub struct Pace {
 /// registered offloads every layer (`LoadParams::n_gpu_layers` is `-1`),
 /// so it is `LocalGpu`; the machine otherwise — **including not yet
 /// known** — is `LocalCpu`, because fewer calls is the cheaper mistake;
-/// an endpoint is an `Endpoint`, wherever it is. A Strata engine is
-/// `LocalGpu`: it runs on the graphics card or not at all (D878).
+/// an endpoint is an `Endpoint`, wherever it is. A Strata or a Basalt
+/// engine is `LocalGpu`: it runs on the graphics card or not at all (D878).
 pub fn executor_of(performer: &Performer, gpu: Option<bool>) -> Executor {
     match performer {
         Performer::Machine(_) if gpu == Some(true) => Executor::LocalGpu,
         Performer::Machine(_) => Executor::LocalCpu,
-        Performer::Strata(_) => Executor::LocalGpu,
+        Performer::Process(_) => Executor::LocalGpu,
         Performer::Endpoint(_) => Executor::Endpoint,
     }
 }
@@ -1240,13 +1240,10 @@ enum Wanted {
         /// off, or the draft downloaded or removed, is another engine.
         draft: Option<PathBuf>,
     },
-    /// A Strata engine, by its run configuration and the model it names
-    /// (D878): another file, or another name, is another engine; the rest of
-    /// the file is read when it starts.
-    Strata {
-        config: PathBuf,
-        model_name: Option<String>,
-    },
+    /// A Strata or a Basalt engine, by its run configuration and the model
+    /// it names (D878, D888): the other engine, another file, or another
+    /// name, is another engine; the rest of the file is read when it starts.
+    Process(duty::EngineProcess),
 }
 
 /// What the host reads off the preferences.
@@ -1288,10 +1285,7 @@ impl Reading {
                 available_mb: duty::available_mb(self.options.host, self.options.gpu),
                 draft: local.draft.beside().map(|draft| draft.weights.clone()),
             },
-            Some(Performer::Strata(strata)) => Wanted::Strata {
-                config: strata.config.clone(),
-                model_name: strata.model_name.clone(),
-            },
+            Some(Performer::Process(process)) => Wanted::Process(process.clone()),
         }
     }
 }
@@ -1675,7 +1669,7 @@ impl EngineHost {
             Some(performer) => {
                 let model = match performer {
                     Performer::Machine(local) => Some(local.display.clone()),
-                    Performer::Strata(strata) => Some(strata.model_id()),
+                    Performer::Process(process) => Some(process.model_id()),
                     Performer::Endpoint(_) => None,
                 };
                 (built(performer, &reading.options), model)
@@ -1819,13 +1813,13 @@ impl EngineHost {
     /// who the preferences put on duty, what is in memory and who holds the
     /// engine now.
     pub fn unload_offer(&self) -> UnloadOffer {
-        // A Strata engine's process holds the card's memory as a model on
+        // An engine process (Strata, Basalt) holds the card's memory as a model on
         // this machine holds RAM: unloading it ends the process (D878).
         let machine = matches!(
             self.reading
                 .as_ref()
                 .and_then(|reading| reading.performer.as_ref()),
-            Some(Performer::Machine(_) | Performer::Strata(_))
+            Some(Performer::Machine(_) | Performer::Process(_))
         );
         unload_offer(machine, &self.loaded, self.handle.in_use())
     }
@@ -1981,10 +1975,11 @@ fn built(performer: &Performer, options: &LocalOptions) -> Slot {
                     on_this_machine = remote.on_this_machine,
                     "endpoint engine built for the rewrite duty"
                 ),
-                Performer::Strata(strata) => tracing::info!(
+                Performer::Process(process) => tracing::info!(
                     model = info.model_id,
-                    config = %strata.config.display(),
-                    "Strata engine built for the rewrite duty; it starts when first asked"
+                    config = %process.config.display(),
+                    "{} engine built for the rewrite duty; it starts when first asked",
+                    process.kind.title()
                 ),
             }
             Slot::Engine(engine)

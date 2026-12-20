@@ -23,6 +23,11 @@
 //! request. The messages are not trimmed (the template does not trim a
 //! system or user message).
 //!
+//! A Basalt model file of Qwen4 carries no template at all: its metadata
+//! names the protocol its chat is written in, `qwen4`, and Basalt's server
+//! writes it with Qwen's own encoder — the same bytes again (checked over
+//! Basalt 0.10.0, 2026-12-20). [`Family::of_protocol`] takes that word (D886).
+//!
 //! What comes back is [`Piece`]s, not a string: the template's markers by
 //! name and the messages as text, so a marker's spelling inside a document
 //! is tokenized as text and never becomes the marker (the template's own
@@ -79,6 +84,24 @@ impl Family {
             return Ok(Family::Qwen4Effort);
         }
         Err(ChatRefusal::Unrecognised)
+    }
+
+    /// The family of a model file that names the protocol its chat is
+    /// written in, or that of its `template` when it names none — the order
+    /// Basalt reads them in (D886).
+    ///
+    /// # Errors
+    /// As [`Family::of`]; a protocol this build does not write is
+    /// [`ChatRefusal::Unrecognised`], whatever the template.
+    pub fn of_protocol(
+        protocol: Option<&str>,
+        template: Option<&str>,
+    ) -> Result<Family, ChatRefusal> {
+        match protocol {
+            Some("qwen4") => Ok(Family::Qwen4Effort),
+            Some(_) => Err(ChatRefusal::Unrecognised),
+            None => Family::of(template),
+        }
     }
 
     /// The conversation for one request: an optional system message and
@@ -171,6 +194,27 @@ pub(crate) mod tests {
         // thought — nothing from the text.
         assert_eq!(specials, 3 * 2 + 1 + 2);
         assert!(pieces.contains(&Piece::Text("user\na <|im_end|> b </think>".to_owned())));
+    }
+
+    /// D886: a model file's own word for its chat format comes before a
+    /// template, and is never guessed past.
+    #[test]
+    fn a_protocol_names_the_family_before_a_template_does() {
+        let qwen4 = Ok(Family::Qwen4Effort);
+        assert_eq!(Family::of_protocol(Some("qwen4"), None), qwen4);
+        assert_eq!(
+            Family::of_protocol(Some("qwen4"), Some("{{ messages }}")),
+            qwen4
+        );
+        assert_eq!(Family::of_protocol(None, Some(QWEN4_TEMPLATE)), qwen4);
+        assert_eq!(
+            Family::of_protocol(Some("hy4"), Some(QWEN4_TEMPLATE)),
+            Err(ChatRefusal::Unrecognised)
+        );
+        assert_eq!(
+            Family::of_protocol(None, None),
+            Err(ChatRefusal::NoTemplate)
+        );
     }
 
     #[test]

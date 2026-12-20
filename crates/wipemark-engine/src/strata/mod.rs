@@ -12,6 +12,17 @@
 //!   "cwd": "…", "env": { "KEY": "value" }, "tokenizer": "…/pack/tokenizer" }
 //! ```
 //!
+//! **Basalt** (MIT), grown from Strata's code, speaks the same protocol and
+//! is started the same way. Its model is one `.basalt` file that carries its
+//! own tokenizer and names its chat format ([`basalt`]), so its run
+//! configuration needs no `"tokenizer"`: the file `--model` names is read
+//! (D886, D887).
+//!
+//! ```json
+//! { "exe": "…/basalt", "args": ["--model", "….basalt", "--kv", "int8"],
+//!   "env": { "LD_LIBRARY_PATH": "…/cuda/lib" }, "model_name": "Qwen4-35B-A3B" }
+//! ```
+//!
 //! Wipemark takes that file as given ([`RunConfig`]): it starts
 //! `exe --serve args…` in `cwd` with `env` added to its own environment,
 //! renders the conversation ([`chat`]) and tokenizes it ([`tokenizer`])
@@ -56,6 +67,7 @@
 //! lengths, timings and, when a start fails, the last lines it wrote on
 //! standard error, which are about loading.
 
+pub mod basalt;
 pub mod chat;
 pub mod protocol;
 pub mod tokenizer;
@@ -108,9 +120,52 @@ const POLL: Duration = Duration::from_millis(20);
 /// of a start that failed.
 const TAIL_LINES: usize = 8;
 
+/// Which of the two engines (D887, D888). Both speak one line protocol and
+/// are run by the same code; each is chosen and set up on its own, and they
+/// differ in the model they read and in what they are called.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Strata, over a pack and its GGUF files.
+    Strata,
+    /// Basalt, over a `.basalt` model file.
+    Basalt,
+}
+
+impl Kind {
+    /// What a report's model id begins with, and the stored value that
+    /// chooses it.
+    pub fn id(self) -> &'static str {
+        match self {
+            Kind::Strata => "strata",
+            Kind::Basalt => "basalt",
+        }
+    }
+
+    /// Its name: a product's, so one in every language.
+    pub fn title(self) -> &'static str {
+        match self {
+            Kind::Strata => "Strata",
+            Kind::Basalt => "Basalt",
+        }
+    }
+}
+
+/// What a run configuration says it serves, read before anything starts.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Served {
+    /// The engine it starts, told by its model; `None` when the file does
+    /// not read — unknown, not a mismatch.
+    pub kind: Option<Kind>,
+    /// Its `model_name`, trimmed and not empty; `None` is unknown.
+    pub model_name: Option<String>,
+}
+
 /// What a [`StrataEngine`] starts, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StrataConfig {
+    /// The engine asked for. A run configuration that starts the other one
+    /// is refused before anything starts (D888).
+    pub kind: Kind,
     /// What a report names: [`EngineInfo::model_id`].
     pub model_id: String,
     /// The run configuration, read when the engine starts — not before, so
@@ -124,61 +179,99 @@ pub struct StrataConfig {
 }
 
 impl StrataConfig {
-    /// The engine started from `run_config`, named `model_id`, given
-    /// [`QUIT_WAIT`] to exit.
-    pub fn new(model_id: impl Into<String>, run_config: impl Into<PathBuf>) -> StrataConfig {
+    /// The engine of `kind` started from `run_config`, named `model_id`
+    /// ([`model_id_of`] over what [`served_by`] read), given [`QUIT_WAIT`]
+    /// to exit.
+    pub fn new(
+        kind: Kind,
+        model_id: impl Into<String>,
+        run_config: impl Into<PathBuf>,
+    ) -> StrataConfig {
         StrataConfig {
+            kind,
             model_id: model_id.into(),
             run_config: run_config.into(),
             quit_wait: QUIT_WAIT,
             stop_wait: STOP_WAIT,
         }
     }
-
-    /// The engine started from `run_config`, named after the model it
-    /// serves ([`model_id_of`] over [`model_name_of`]). Reads the file — a
-    /// few hundred bytes — on the caller's thread: for the command line,
-    /// which can afford it; the application reads the name with its rows at
-    /// launch and builds with [`StrataConfig::new`].
-    pub fn of(run_config: impl Into<PathBuf>) -> StrataConfig {
-        let run_config = run_config.into();
-        let name = model_name_of(&run_config);
-        StrataConfig::new(model_id_of(&run_config, name.as_deref()), run_config)
-    }
 }
 
-/// What a report names an engine started from `run_config` serving
-/// `model_name` (D878): `strata:` and the model, as an endpoint is named by
-/// the model it is asked for — `strata:Qwen4-35B-A3B`. With no name (the file
-/// names none, or did not read) it is the file's name up to its first dot:
-/// `qwen4.run.json` is `strata:qwen4`.
-pub fn model_id_of(run_config: &Path, model_name: Option<&str>) -> String {
+/// What a report names an engine of `kind` started from `run_config` serving
+/// `model_name` (D878, D887): the engine and the model, as an endpoint is
+/// named by the model it is asked for — `strata:Qwen4-35B-A3B`,
+/// `basalt:Qwen4-35B-A3B`. With no name (the file names none, or did not
+/// read) it is the file's name up to its first dot: `qwen4.run.json` is
+/// `strata:qwen4`.
+pub fn model_id_of(run_config: &Path, kind: Kind, model_name: Option<&str>) -> String {
+    let kind = kind.id();
     if let Some(model) = model_name.map(str::trim).filter(|name| !name.is_empty()) {
-        return format!("strata:{model}");
+        return format!("{kind}:{model}");
     }
     let name = run_config
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let stem = name.split('.').next().unwrap_or_default();
-    format!("strata:{stem}")
+    format!("{kind}:{stem}")
 }
 
-/// The run configuration's `model_name`, when the file reads and has a
-/// non-empty one; `None` otherwise — unknown, and the file's faults are the
-/// engine's to say when it starts.
-pub fn model_name_of(run_config: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(run_config).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-    value
-        .get("model_name")?
-        .as_str()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(str::to_owned)
+/// The engine the run configuration starts and its `model_name`, as far as
+/// the file reads. Of one that does not, nothing is known: its faults are the
+/// engine's to say when it starts. Reads a few hundred bytes on the caller's
+/// thread: the application calls it with its rows at launch, the command
+/// line when it builds the engine.
+pub fn served_by(run_config: &Path) -> Served {
+    let Some(value) = std::fs::read_to_string(run_config)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .filter(serde_json::Value::is_object)
+    else {
+        return Served::default();
+    };
+    let text = |name: &str| value.get(name).and_then(serde_json::Value::as_str);
+    let args: Vec<&str> = value
+        .get("args")
+        .and_then(serde_json::Value::as_array)
+        .map(|args| args.iter().map(|a| a.as_str().unwrap_or("")).collect())
+        .unwrap_or_default();
+    Served {
+        kind: Some(kind_of(&args, text("tokenizer"))),
+        model_name: text("model_name")
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned),
+    }
 }
 
-/// A Strata run configuration, as far as Wipemark reads it.
+/// Whether `path` is named as a Basalt model file. No other engine reads
+/// one, so the name of the model tells the engine, whatever its program is
+/// called.
+fn is_basalt_model(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("basalt"))
+}
+
+/// The Basalt model file the arguments name: the value after the last
+/// `--model`.
+fn basalt_model<S: AsRef<str>>(args: &[S]) -> Option<&str> {
+    args.windows(2)
+        .rev()
+        .find(|pair| pair[0].as_ref() == "--model")
+        .map(|pair| pair[1].as_ref())
+        .filter(|model| is_basalt_model(model))
+}
+
+fn kind_of<S: AsRef<str>>(args: &[S], tokenizer: Option<&str>) -> Kind {
+    if basalt_model(args).is_some() || tokenizer.is_some_and(is_basalt_model) {
+        Kind::Basalt
+    } else {
+        Kind::Strata
+    }
+}
+
+/// A run configuration, as far as Wipemark reads it.
 ///
 /// A relative `exe` that names a directory, a relative `cwd` and a relative
 /// `tokenizer` are read against the file's own directory; a bare program
@@ -186,12 +279,15 @@ pub fn model_name_of(run_config: &Path) -> Option<String> {
 /// is the launcher's and is read past.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunConfig {
+    pub kind: Kind,
     pub exe: PathBuf,
     pub args: Vec<String>,
     pub cwd: Option<PathBuf>,
     /// Added to Wipemark's own environment, in the file's order.
     pub env: Vec<(String, String)>,
-    /// The pack's `tokenizer/`.
+    /// Where the tokenizer and the chat format are read from: a pack's
+    /// `tokenizer/`, or a Basalt model file — which is what `--model` names
+    /// when the configuration has no `"tokenizer"` (D886).
     pub tokenizer: PathBuf,
     /// `engine_ready_s`: how long a start may go without a sign of life.
     /// `None` is no limit (0 in the file); absent is [`READY_WAIT`].
@@ -280,7 +376,18 @@ impl RunConfig {
                 .collect::<Result<_, _>>()?,
             Some(_) => return Err("\"env\" is not an object".to_owned()),
         };
-        let tokenizer = against(string("tokenizer")?.ok_or("there is no \"tokenizer\"")?);
+        let cwd = string("cwd")?.map(against);
+        let tokenizer = string("tokenizer")?;
+        let kind = kind_of(&args, tokenizer.as_deref());
+        let tokenizer = match (tokenizer, basalt_model(&args)) {
+            (Some(tokenizer), _) => against(tokenizer),
+            // An argument is the engine's to read, against the directory it
+            // is started in.
+            (None, Some(model)) => cwd
+                .as_deref()
+                .map_or_else(|| PathBuf::from(model), |cwd| cwd.join(model)),
+            (None, None) => return Err("there is no \"tokenizer\"".to_owned()),
+        };
         let ready = match field("engine_ready_s") {
             None => Some(READY_WAIT),
             Some(seconds) => {
@@ -292,9 +399,10 @@ impl RunConfig {
             }
         };
         Ok(RunConfig {
+            kind,
             exe,
             args,
-            cwd: string("cwd")?.map(against),
+            cwd,
             env,
             tokenizer,
             ready,
@@ -510,6 +618,7 @@ impl RewriteEngine for StrataEngine {
 
 /// The engine process while it runs, and what is known of it.
 struct Running {
+    kind: Kind,
     child: Child,
     /// `None` once closed.
     stdin: Option<ChildStdin>,
@@ -617,7 +726,8 @@ impl Running {
             ?status,
             quit,
             elapsed_ms = started.elapsed().as_millis(),
-            "the Strata engine process ended"
+            "the {} engine process ended",
+            self.kind.title()
         );
     }
 }
@@ -730,16 +840,14 @@ impl Worker {
     /// wait for its `READY`.
     fn start(&self) -> Result<Running, EngineError> {
         let run = RunConfig::read(&self.config.run_config)?;
-        if !run.tokenizer.is_dir() {
-            return Err(EngineError::Unavailable(Unavailable::NoSuchFile {
-                path: run.tokenizer,
-            }));
+        let title = run.kind.title();
+        if run.kind != self.config.kind {
+            return Err(load_failed(format!(
+                "a {} engine is asked for, and the run configuration starts a {title} one",
+                self.config.kind.title()
+            )));
         }
-        let tokenizer = Tokenizer::load(&run.tokenizer)
-            .map_err(|e| load_failed(format!("the pack's tokenizer does not read: {e}")))?;
-        let template = std::fs::read_to_string(run.tokenizer.join("chat_template.jinja")).ok();
-        let family = Family::of(template.as_deref())
-            .map_err(|why| EngineError::Unavailable(Unavailable::ChatFormat(why)))?;
+        let (tokenizer, family) = read_tokenizer(&run.tokenizer)?;
         // Every marker the family writes is a token of this vocabulary, or
         // the model is refused here rather than at its first request.
         encode(&tokenizer, family, None, "")?;
@@ -769,7 +877,7 @@ impl Worker {
                     path: run.exe.clone(),
                 })
             } else {
-                load_failed(format!("the Strata engine could not be started: {e}"))
+                load_failed(format!("the {title} engine could not be started: {e}"))
             }
         })?;
         *self.pid.lock().unwrap_or_else(PoisonError::into_inner) = Some(child.id());
@@ -780,7 +888,7 @@ impl Worker {
             args = run.args.len(),
             family = family.name(),
             vocabulary = tokenizer.len(),
-            "the Strata engine process started"
+            "the {title} engine process started"
         );
 
         let heard = Arc::new(AtomicU64::new(0));
@@ -820,6 +928,7 @@ impl Worker {
             );
         }
         let mut running = Running {
+            kind: run.kind,
             stdin: child.stdin.take(),
             child,
             lines,
@@ -856,7 +965,7 @@ impl Worker {
                         }
                     }
                     Line::Err(words) => {
-                        tracing::warn!(words, "the Strata engine said ERR while it started");
+                        tracing::warn!(words, "the {title} engine said ERR while it started");
                     }
                     Line::Token(_) | Line::Done { .. } | Line::Other => {}
                 },
@@ -864,11 +973,11 @@ impl Worker {
                     if let Some(limit) = run.ready {
                         if running.since_heard() > limit {
                             let detail = format!(
-                                "the Strata engine said nothing for {} s while it started{}",
+                                "the {title} engine said nothing for {} s while it started{}",
                                 limit.as_secs(),
                                 running.tail()
                             );
-                            tracing::warn!(detail, "the Strata engine was ended before READY");
+                            tracing::warn!(detail, "the {title} engine was ended before READY");
                             // Hung, or still loading past its allowance:
                             // killed, not asked — it reads nothing yet.
                             running.kill();
@@ -879,11 +988,11 @@ impl Worker {
                 Err(flume::RecvTimeoutError::Disconnected) => {
                     let status = running.reap_dying();
                     let detail = format!(
-                        "the Strata engine ended before it was ready ({}){}",
+                        "the {title} engine ended before it was ready ({}){}",
                         said(status),
                         running.tail()
                     );
-                    tracing::warn!(detail, "the Strata engine did not start");
+                    tracing::warn!(detail, "the {title} engine did not start");
                     return Err(load_failed(detail));
                 }
             }
@@ -893,7 +1002,7 @@ impl Worker {
             stop = running.can_stop,
             version = version.as_deref().unwrap_or_default(),
             elapsed_ms = started.elapsed().as_millis(),
-            "the Strata engine is ready"
+            "the {title} engine is ready"
         );
         Ok(running)
     }
@@ -909,6 +1018,7 @@ impl Worker {
         }
         let stop = Arc::clone(&self.stop);
         let running = self.running()?;
+        let title = running.kind.title();
         match exchange(running, req, sink, cancel, &stop)? {
             Exchanged::Answered(completion) => Ok(completion),
             Exchanged::Refused(words) => {
@@ -918,7 +1028,7 @@ impl Worker {
                     self.end();
                 }
                 Err(EngineError::Protocol(format!(
-                    "the Strata engine refused the request: {words}"
+                    "the {title} engine refused the request: {words}"
                 )))
             }
             Exchanged::Lost(when) => Err(self.lost(when)),
@@ -926,7 +1036,9 @@ impl Worker {
                 // A STOP could not end the request: ended, so the next
                 // request starts a fresh one rather than reading this one's
                 // lines.
-                tracing::warn!("a STOP did not end the Strata engine's request; ending the engine");
+                tracing::warn!(
+                    "a STOP did not end the {title} engine's request; ending the engine"
+                );
                 self.end();
                 Err(EngineError::Cancelled)
             }
@@ -941,14 +1053,15 @@ impl Worker {
             Some(running) => {
                 let status = running.reap_dying();
                 format!(
-                    "the Strata engine stopped {when} ({}){}",
+                    "the {} engine stopped {when} ({}){}",
+                    running.kind.title(),
                     said(status),
                     running.tail()
                 )
             }
-            None => format!("the Strata engine stopped {when}"),
+            None => format!("the engine stopped {when}"),
         };
-        tracing::warn!(detail, "the Strata engine was lost");
+        tracing::warn!(detail, "the engine was lost");
         self.end();
         EngineError::Transport(detail)
     }
@@ -1057,7 +1170,8 @@ fn exchange(
                         tracing::info!(
                             prompt_tokens = used,
                             elapsed_ms = started.elapsed().as_millis(),
-                            "the Strata engine refused the request"
+                            "the {} engine refused the request",
+                            running.kind.title()
                         );
                         return Ok(Exchanged::Refused(words));
                     }
@@ -1077,13 +1191,15 @@ fn exchange(
         Finish::Stop => FinishReason::Stop,
         Finish::Length => FinishReason::Length,
         Finish::Cancel => {
-            return Err(EngineError::Protocol(
-                "the Strata engine ended the answer by itself".to_owned(),
-            ))
+            return Err(EngineError::Protocol(format!(
+                "the {} engine ended the answer by itself",
+                running.kind.title()
+            )))
         }
         Finish::Other(word) => {
             return Err(EngineError::Protocol(format!(
-                "the Strata engine ended the answer: {word}"
+                "the {} engine ended the answer: {word}",
+                running.kind.title()
             )))
         }
     };
@@ -1107,6 +1223,28 @@ fn exchange(
         finish,
         drafted: None,
     }))
+}
+
+/// The tokenizer at `path` and the chat format of its model: a Strata pack's
+/// `tokenizer/` directory, or a Basalt model file (D886).
+fn read_tokenizer(path: &Path) -> Result<(Tokenizer, Family), EngineError> {
+    let (tokenizer, family) = if path.is_dir() {
+        let tokenizer = Tokenizer::load(path)
+            .map_err(|e| load_failed(format!("the pack's tokenizer does not read: {e}")))?;
+        let template = std::fs::read_to_string(path.join("chat_template.jinja")).ok();
+        (tokenizer, Family::of(template.as_deref()))
+    } else if path.is_file() {
+        let model = basalt::read(path)
+            .map_err(|e| load_failed(format!("the model file's tokenizer does not read: {e}")))?;
+        let family = Family::of_protocol(model.protocol.as_deref(), model.template.as_deref());
+        (model.tokenizer, family)
+    } else {
+        return Err(EngineError::Unavailable(Unavailable::NoSuchFile {
+            path: path.to_owned(),
+        }));
+    };
+    let family = family.map_err(|why| EngineError::Unavailable(Unavailable::ChatFormat(why)))?;
+    Ok((tokenizer, family))
 }
 
 /// How a process ended, in a few words.
@@ -1195,7 +1333,7 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    use super::{encode, model_id_of, model_name_of, RunConfig, READY_WAIT};
+    use super::{encode, model_id_of, served_by, Kind, RunConfig, Served, READY_WAIT};
     use crate::strata::chat::Family;
     use crate::strata::tokenizer::tests::tiny;
 
@@ -1227,6 +1365,7 @@ mod tests {
         assert_eq!(run.tokenizer, Path::new("/configs/packs/a/tokenizer"));
         assert_eq!(run.ready, Some(READY_WAIT));
         assert_eq!(run.model_name.as_deref(), Some("qwen4"));
+        assert_eq!(run.kind, Kind::Strata);
 
         // A bare program name is looked for on PATH; a relative one with a
         // directory is the file's neighbour. `engine_ready_s` 0 is no limit.
@@ -1252,12 +1391,56 @@ mod tests {
         // asked for; the file's name when the configuration names none.
         let config = Path::new("/c/qwen4.run.json");
         assert_eq!(
-            model_id_of(config, Some("Qwen4-35B-A3B")),
+            model_id_of(config, Kind::Strata, Some("Qwen4-35B-A3B")),
             "strata:Qwen4-35B-A3B"
         );
-        assert_eq!(model_id_of(config, None), "strata:qwen4");
-        assert_eq!(model_id_of(Path::new("/c/run"), None), "strata:run");
-        assert_eq!(model_id_of(Path::new("/"), None), "strata:");
+        assert_eq!(model_id_of(config, Kind::Strata, None), "strata:qwen4");
+        assert_eq!(
+            model_id_of(Path::new("/c/run"), Kind::Strata, None),
+            "strata:run"
+        );
+        assert_eq!(model_id_of(Path::new("/"), Kind::Strata, None), "strata:");
+        // D887: and the engine it is, which is not always Strata.
+        assert_eq!(
+            model_id_of(config, Kind::Basalt, Some("Qwen4-35B-A3B")),
+            "basalt:Qwen4-35B-A3B"
+        );
+        assert_eq!(model_id_of(config, Kind::Basalt, None), "basalt:qwen4");
+    }
+
+    /// D886: a Basalt model carries its tokenizer, so the file `--model`
+    /// names is where it is read from; a `"tokenizer"` still comes first.
+    #[test]
+    fn a_basalt_configuration_needs_no_tokenizer() {
+        let parse = |text: &str| RunConfig::parse(text, Path::new("/configs"));
+        let run = parse(r#"{"exe": "basalt", "args": ["--kv", "int8", "--model", "/m/a.basalt"]}"#)
+            .expect("a Basalt run configuration");
+        assert_eq!(run.kind, Kind::Basalt);
+        assert_eq!(run.tokenizer, Path::new("/m/a.basalt"));
+
+        // A relative model is the engine's to find from where it is started,
+        // not from where the configuration lies.
+        let run = parse(r#"{"exe": "basalt", "cwd": "/w", "args": ["--model", "m/a.BASALT"]}"#)
+            .expect("a relative model");
+        assert_eq!(run.tokenizer, Path::new("/w/m/a.BASALT"));
+        assert_eq!(run.kind, Kind::Basalt);
+
+        let run = parse(r#"{"exe": "b", "args": ["--model", "/m/a.basalt"], "tokenizer": "t"}"#)
+            .expect("a tokenizer of its own");
+        assert_eq!(run.tokenizer, Path::new("/configs/t"));
+        assert_eq!(run.kind, Kind::Basalt);
+
+        // Given twice, the last one counts, as the engine reads it.
+        let run =
+            parse(r#"{"exe": "b", "args": ["--model", "/m/a.basalt", "--model", "/m/b.basalt"]}"#)
+                .expect("two models");
+        assert_eq!(run.tokenizer, Path::new("/m/b.basalt"));
+
+        // Another engine's model says nothing of a tokenizer.
+        for args in [r#"["--model", "/m/a.gguf"]"#, r#"["--model"]"#, "[]"] {
+            let refused = parse(&format!(r#"{{"exe": "s", "args": {args}}}"#)).expect_err(args);
+            assert!(refused.contains("no \"tokenizer\""), "{args}: {refused}");
+        }
     }
 
     #[test]
@@ -1269,17 +1452,33 @@ mod tests {
             std::fs::write(&path, text).expect("written");
             path
         };
-        let named = write("a.json", r#"{"exe": "s", "model_name": " Qwen4-35B-A3B "}"#);
-        assert_eq!(model_name_of(&named).as_deref(), Some("Qwen4-35B-A3B"));
+        let named = served_by(&write(
+            "a.json",
+            r#"{"exe": "s", "model_name": " Qwen4-35B-A3B "}"#,
+        ));
+        assert_eq!(named.model_name.as_deref(), Some("Qwen4-35B-A3B"));
+        assert_eq!(named.kind, Some(Kind::Strata));
+        let basalt = served_by(&write(
+            "basalt.json",
+            r#"{"exe": "s", "args": ["--gpu", 0, "--model", "/m/a.basalt"], "model_name": "q"}"#,
+        ));
+        assert_eq!(basalt.model_name.as_deref(), Some("q"));
+        assert_eq!(basalt.kind, Some(Kind::Basalt));
         for (file, text) in [
             ("b.json", r#"{"exe": "s"}"#),
             ("c.json", r#"{"exe": "s", "model_name": "  "}"#),
             ("d.json", r#"{"exe": "s", "model_name": 4}"#),
-            ("e.json", "{"),
         ] {
-            assert_eq!(model_name_of(&write(file, text)), None, "{text}");
+            let served = served_by(&write(file, text));
+            assert_eq!(served.model_name, None, "{text}");
+            assert_eq!(served.kind, Some(Kind::Strata), "{text}");
         }
-        assert_eq!(model_name_of(&dir.join("absent.json")), None);
+        // Of a file that does not read, or is not there, nothing is known —
+        // not the engine either (D888).
+        for (file, text) in [("e.json", "{"), ("f.json", "[]")] {
+            assert_eq!(served_by(&write(file, text)), Served::default(), "{text}");
+        }
+        assert_eq!(served_by(&dir.join("absent.json")), Served::default());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

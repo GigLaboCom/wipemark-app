@@ -1757,6 +1757,7 @@ mod tests {
             available_ram_mb: 65_536,
             vram_mb: None,
             unified_memory: false,
+            blackwell: None,
         }
     }
 
@@ -1849,6 +1850,7 @@ mod tests {
             available_ram_mb: 256,
             vram_mb: None,
             unified_memory: false,
+            blackwell: None,
         };
         let catalogue = catalogue();
         let offered = recommended(&catalogue, Role::Rewrite, Some(cramped), None)
@@ -2309,6 +2311,7 @@ mod tests {
             available_ram_mb: 256,
             vram_mb: None,
             unified_memory: false,
+            blackwell: None,
         };
         let refused = card(&entry, Some(tiny), &State::Absent, None, None);
         assert!(matches!(

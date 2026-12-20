@@ -32,7 +32,9 @@
 //!   conversation rendered and tokenized here, token ids in, token ids out
 //!   (D875). Always compiled, as the endpoint is: it needs no C++
 //!   toolchain, only the engine program the run configuration names.
-//!   Tested against a fake engine process (`wipemark-strata-fake`).
+//!   A Basalt engine is run by the same code, over its `.basalt` model
+//!   file, and chosen apart ([`strata::Kind`], D886–D888). Tested against a
+//!   fake engine process (`wipemark-strata-fake`).
 //! * [`fake::FakeEngine`] — deterministic, no I/O; the pipeline and UI
 //!   gates run on it, including on machines with no GPU.
 //!

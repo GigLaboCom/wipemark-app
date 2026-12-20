@@ -874,6 +874,7 @@ mod tests {
             available_ram_mb: 65_536,
             vram_mb: None,
             unified_memory: false,
+            blackwell: None,
         };
         assert!(matches!(
             crate::host::fit_mb(said.total_mb(), host),

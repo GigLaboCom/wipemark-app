@@ -686,8 +686,12 @@ settings-engine-state-ready-local = Configured, and the document would stay on t
 # falls to this machine and the model chosen on the Models page answers
 # it. $model is the catalogue's display name, never translated.
 settings-engine-state-ready-machine = Configured, and the document would not leave this machine: { $model } runs here.
-settings-engine-state-ready-strata = Configured, and the document would not leave this machine: a Strata engine runs here, set up by { $config }.
-settings-engine-state-strata-not-set-up = A Strata engine is chosen to rewrite, and no run configuration is named for it. Name one, or choose another answer to “{ settings-engine-serves-title }”.
+# $engine and $starts are product names, Strata or Basalt: two programs that
+# are chosen and set up apart (D888). Never translated.
+settings-engine-state-ready-process = Configured, and the document would not leave this machine: a { $engine } engine runs here, set up by { $config }.
+settings-engine-state-process-not-set-up = A { $engine } engine is chosen to rewrite, and no run configuration is named for it. Name one, or choose another answer to “{ settings-engine-serves-title }”.
+settings-engine-state-process-mismatch = A { $engine } engine is chosen to rewrite, and the run configuration named for it starts a { $starts } one: { $config }. They are told apart by the model: Basalt’s is a .basalt file. Name a { $engine } configuration, or choose another answer to “{ settings-engine-serves-title }”.
+settings-engine-state-basalt-no-card = A Basalt engine is chosen to rewrite, and it runs only on an NVIDIA Blackwell card (RTX 50 series). None was found on this computer. Choose another answer to “{ settings-engine-serves-title }”.
 # The role fell to this machine and the model chosen for it is not on
 # the disk. Deliberately not a warning: nothing is broken, something is
 # unfinished.
@@ -739,10 +743,14 @@ settings-engine-serves-endpoint = The endpoint
 settings-engine-serves-machine-first = Machine, then endpoint
 settings-engine-serves-endpoint-first = Endpoint, then machine
 settings-engine-serves-strata = A Strata engine on this machine
+settings-engine-serves-basalt = A Basalt engine on this machine
 settings-engine-strata-title = Strata engine
 settings-engine-strata-description = Used when “{ settings-engine-serves-title }” is a Strata engine: an engine program on this machine, started from the run configuration Strata’s own launcher writes, and spoken to directly. It is set up by that file, not on this page.
-settings-engine-strata-config = Set up by its run configuration: { $path }
-settings-engine-strata-none = Not set up: no run configuration is named.
+settings-engine-basalt-title = Basalt engine
+settings-engine-basalt-description = Used when “{ settings-engine-serves-title }” is a Basalt engine: an engine program on this machine, started from a run configuration that names its .basalt model file, and spoken to directly. It runs only on an NVIDIA Blackwell card (RTX 50 series). It is set up by that configuration, not on this page.
+settings-engine-basalt-unavailable = Not available on this computer: it needs an NVIDIA Blackwell card (RTX 50 series), and none was found.
+settings-engine-process-config = Set up by its run configuration: { $path }
+settings-engine-process-none = Not set up: no run configuration is named.
 # $reason is the sentence describing what the first choice could not do.
 settings-engine-state-second-choice = Answering because the first choice cannot: { $reason }
 
@@ -1893,7 +1901,9 @@ cli-rewrite-needs-app-fallback = The model chosen for rewriting is not on this m
 cli-rewrite-no-model = No model on this machine is chosen for rewriting. Download one with wipemark-cli models pull and choose it on the application's Models page, or start the application with an endpoint on duty. Nothing was rewritten.
 cli-rewrite-model-not-here = The model chosen for rewriting, { $id }, is not on this machine whole; wipemark-cli models pull { $id } fetches it. Nothing was rewritten.
 cli-rewrite-added-model-not-here = The model chosen for rewriting, { $id }, is one you added, and its file has changed or is gone; wipemark-cli models verify { $id } says which. Nothing was rewritten.
-cli-rewrite-strata-not-set-up = Rewriting is set to use a Strata engine, and no run configuration is named for it. Name one in the application's settings, or choose another answer to who rewrites. Nothing was rewritten.
+cli-rewrite-process-not-set-up = Rewriting is set to use a { $engine } engine, and no run configuration is named for it. Name one in the application's settings, or choose another answer to who rewrites. Nothing was rewritten.
+cli-rewrite-process-mismatch = Rewriting is set to use a { $engine } engine, and the run configuration named for it starts a { $starts } one: { $config }. They are told apart by the model: Basalt's is a .basalt file. Name a { $engine } configuration in the application's settings, or choose another answer to who rewrites. Nothing was rewritten.
+cli-rewrite-basalt-no-card = Rewriting is set to use a Basalt engine, which runs only on an NVIDIA Blackwell card (RTX 50 series). None was found on this computer. Choose another answer to who rewrites in the application's settings. Nothing was rewritten.
 cli-rewrite-unavailable = Nothing was rewritten: { $reason }
 cli-rewrite-failed = Nothing was rewritten: the job failed ({ $reason }).
 cli-rewrite-cancelled = Cancelled. Nothing was written.

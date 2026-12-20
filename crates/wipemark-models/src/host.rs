@@ -89,6 +89,11 @@ pub struct Host {
     /// One memory pool shared by CPU and GPU — Apple silicon. `cfg`-
     /// derived, not probed.
     pub unified_memory: bool,
+    /// Whether one of the NVIDIA cards here is a Blackwell — the RTX 50
+    /// series, and the RTX PRO and DGX/RTX Spark parts of the same
+    /// architecture — which is what a Basalt engine runs on (D889). `None`
+    /// is **unknown**: no driver to ask, or one that did not say.
+    pub blackwell: Option<bool>,
 }
 
 impl Host {
@@ -105,6 +110,7 @@ impl Host {
         let total_ram_mb = system.total_memory() / 1_048_576;
         let available_ram_mb = system.available_memory() / 1_048_576;
         let unified_memory = cfg!(target_os = "macos");
+        let cards = nvidia_cards();
         Host {
             total_ram_mb,
             available_ram_mb,
@@ -114,9 +120,10 @@ impl Host {
             vram_mb: if unified_memory {
                 Some(total_ram_mb)
             } else {
-                nvidia_vram_mb()
+                cards.vram_mb
             },
             unified_memory,
+            blackwell: cards.blackwell,
         }
     }
 
@@ -269,7 +276,23 @@ pub fn default_for_role(manifest: &Manifest, role: Role, host: Host) -> Option<&
         .or_else(smallest)
 }
 
-/// Total device-local video memory of the first NVIDIA device, MiB.
+/// The major compute capability of NVIDIA's Blackwell architecture: 12.0 is
+/// a card — every RTX 50 is one — and 12.1 the GPU of a system-on-chip.
+/// Asked for rather than read off the card's name, which is a marketing
+/// matter: a laptop's, a workstation's and a Spark's are all spelled
+/// differently.
+const BLACKWELL_COMPUTE_MAJOR: u32 = 12;
+
+/// What the NVIDIA driver's own tool says of the cards here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Cards {
+    /// Total device-local video memory of the first one, MiB.
+    vram_mb: Option<u64>,
+    /// Whether any of them is a Blackwell.
+    blackwell: Option<bool>,
+}
+
+/// The NVIDIA cards of this machine.
 ///
 /// Asked of `nvidia-smi`, which ships with the driver, rather than by
 /// loading `libcuda`: this crate forbids unsafe code, and a desktop
@@ -279,23 +302,62 @@ pub fn default_for_role(manifest: &Manifest, role: Role, host: Host) -> Option<&
 /// vendor with no equivalent — and every caller must read it that way.
 ///
 /// Never run on macOS: there is no NVIDIA device to ask, and
-/// [`Host::probe`] has a better answer there.
-fn nvidia_vram_mb() -> Option<u64> {
+/// [`Host::probe`] has a better answer there for the memory.
+fn nvidia_cards() -> Cards {
     if cfg!(target_os = "macos") {
-        return None;
+        return Cards {
+            vram_mb: None,
+            blackwell: Some(false),
+        };
     }
-    let output = spawn_with_timeout(
-        "nvidia-smi",
-        &[
-            "--query-gpu=memory.total",
-            "--format=csv,noheader,nounits",
-            "--id=0",
-        ],
-        PROBE_TIMEOUT,
-    )?;
-    let first = output.lines().next()?.trim();
-    let mb = first.parse::<u64>().ok()?;
-    (mb > 0).then_some(mb)
+    let ask = |fields: &str| {
+        spawn_with_timeout(
+            "nvidia-smi",
+            &[
+                &format!("--query-gpu={fields}"),
+                "--format=csv,noheader,nounits",
+            ],
+            PROBE_TIMEOUT,
+        )
+    };
+    let asked = std::time::Instant::now();
+    match ask("memory.total,compute_cap") {
+        Some(output) => read_cards(&output),
+        // A driver too old to know one field refuses the whole question; the
+        // memory is asked for alone, as it always was. Not of one that hung.
+        None if asked.elapsed() < PROBE_TIMEOUT => ask("memory.total")
+            .map(|output| read_cards(&output))
+            .unwrap_or_default(),
+        None => Cards::default(),
+    }
+}
+
+/// [`Cards`] from the tool's answer: a line for each card, in its own
+/// order, the memory first and the compute capability after it. A field it
+/// cannot say (`[N/A]`) is unknown.
+fn read_cards(output: &str) -> Cards {
+    let vram_mb = output
+        .lines()
+        .next()
+        .and_then(|line| line.split(',').next())
+        .and_then(|mb| mb.trim().parse::<u64>().ok())
+        .filter(|mb| *mb > 0);
+    let majors: Vec<u32> = output
+        .lines()
+        .filter_map(|line| {
+            line.split(',')
+                .nth(1)?
+                .trim()
+                .split('.')
+                .next()?
+                .parse()
+                .ok()
+        })
+        .collect();
+    Cards {
+        vram_mb,
+        blackwell: (!majors.is_empty()).then(|| majors.contains(&BLACKWELL_COMPUTE_MAJOR)),
+    }
 }
 
 /// Run a command and read its stdout, giving up after `timeout`.
@@ -317,8 +379,8 @@ fn spawn_with_timeout(program: &str, args: &[&str], timeout: Duration) -> Option
 
     // Polling `try_wait` while the child writes to a pipe would deadlock
     // if the child produced more than the pipe buffer holds. It produces
-    // one number and a newline, so it cannot — and nothing else is run
-    // through here.
+    // two numbers a card and a newline, so it cannot — and nothing else is
+    // run through here.
     let deadline = std::time::Instant::now() + timeout;
     loop {
         match child.try_wait() {
@@ -350,7 +412,8 @@ fn spawn_with_timeout(program: &str, args: &[&str], timeout: Duration) -> Option
 #[cfg(test)]
 mod tests {
     use super::{
-        default_for_role, fit, Fit, Host, CONSTRAINED_UNIFIED_RAM_MAX_MB, CONSTRAINED_VRAM_MAX_MB,
+        default_for_role, fit, read_cards, Cards, Fit, Host, CONSTRAINED_UNIFIED_RAM_MAX_MB,
+        CONSTRAINED_VRAM_MAX_MB,
     };
     use crate::manifest::{Manifest, Role, Status};
 
@@ -360,6 +423,7 @@ mod tests {
             available_ram_mb: ram_mb / 2,
             vram_mb: Some(ram_mb),
             unified_memory: true,
+            blackwell: None,
         }
     }
 
@@ -369,6 +433,7 @@ mod tests {
             available_ram_mb: ram_mb / 2,
             vram_mb,
             unified_memory: false,
+            blackwell: None,
         }
     }
 
@@ -386,6 +451,36 @@ mod tests {
                 host.vram_mb,
                 Some(host.total_ram_mb),
                 "on unified memory the pool is the RAM"
+            );
+        }
+    }
+
+    /// D889: a Blackwell is told by its compute capability, wherever it
+    /// stands among the cards; a card that does not say is unknown.
+    #[test]
+    fn a_blackwell_card_is_told_by_its_compute_capability() {
+        for (output, vram_mb, blackwell) in [
+            ("16303, 12.0\n", Some(16_303), Some(true)),
+            ("24564, 8.9\n", Some(24_564), Some(false)),
+            ("12288, 8.6\r\n", Some(12_288), Some(false)),
+            // An older card first, and the other way round.
+            ("12282, 8.9\n16303, 12.0\n", Some(12_282), Some(true)),
+            ("16303, 12.0\n12282, 8.9\n", Some(16_303), Some(true)),
+            // A system-on-chip has no memory of its own to say.
+            ("[N/A], 12.1\n", None, Some(true)),
+            // Neither a later architecture nor a number that starts alike.
+            ("32768, 13.0\n", Some(32_768), Some(false)),
+            ("32768, 120.0\n", Some(32_768), Some(false)),
+            // Not said, not asked, nothing there.
+            ("8192, [N/A]\n", Some(8_192), None),
+            ("8192\n", Some(8_192), None),
+            ("", None, None),
+            ("0, \n", None, None),
+        ] {
+            assert_eq!(
+                read_cards(output),
+                Cards { vram_mb, blackwell },
+                "{output:?}"
             );
         }
     }
