@@ -61,6 +61,7 @@ fn mac() -> Host {
         available_ram_mb: 8_192,
         vram_mb: None,
         unified_memory: true,
+        blackwell: None,
     }
 }
 

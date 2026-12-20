@@ -2392,6 +2392,14 @@ impl Preferences {
         process.map(|process| process.config.as_path())
     }
 
+    /// What the "who rewrites" selector offers now: what can be put to work
+    /// on this machine, and what is stored (D889).
+    pub fn serves_offered(&self) -> Vec<Serves> {
+        let set_up: Vec<&duty::EngineProcess> =
+            self.strata.iter().chain(self.basalt.iter()).collect();
+        duty::serves_offered(self.serves, &set_up, self.host)
+    }
+
     /// The local model's three rows.
     pub fn local_policy(&self) -> LocalPolicy {
         self.local
@@ -4200,6 +4208,10 @@ struct SettingsView {
     /// button group because two of the three labels are sentences
     /// rather than words, and the control column is 240 px wide.
     serves_select: Entity<SelectState<Vec<Choice<Serves>>>>,
+    /// The rows in [`serves_select`](SettingsView::serves_select) and the
+    /// one ticked, guarded as the profiles' are: which engines can be
+    /// chosen is known only once the machine has been looked at (D889).
+    servable: (Vec<Serves>, Serves),
     provider_select: Entity<SelectState<Vec<Choice<Provider>>>>,
     /// Which downloaded model rewrites. Its rows are the models on this
     /// machine, so they change as downloads finish — [`offered`] is what
@@ -4522,8 +4534,9 @@ impl SettingsView {
             },
         );
 
+        let servable = (preferences.read(cx).serves_offered(), serves);
+        let choices = duty::serves_choices(&servable.0);
         let serves_select = cx.new(|cx| {
-            let choices = duty::serves_choices(serves);
             let row = engine::row_of(&choices, &serves).map(IndexPath::new);
             SelectState::new(choices, row, window, cx)
         });
@@ -4536,8 +4549,8 @@ impl SettingsView {
                 let Some(value) = value else {
                     return;
                 };
-                let current = view.preferences.read(cx).serves;
-                if let Some(serves) = engine::from_value(&duty::serves_choices(current), value) {
+                let choices = duty::serves_choices(&view.preferences.read(cx).serves_offered());
+                if let Some(serves) = engine::from_value(&choices, value) {
                     view.preferences.update(cx, |preferences, cx| {
                         preferences.select_serves(serves, cx);
                     });
@@ -4953,6 +4966,7 @@ impl SettingsView {
                 let chord = preferences.read(cx).shortcut(*action);
                 recorder.update(cx, |recorder, cx| recorder.show(chord, cx));
             }
+            view.refresh_serves_choices(window, cx);
             view.refresh_profile_choices(window, cx);
             view.refresh_model_choices(window, cx);
             view.show_the_folder(window, cx);
@@ -5011,6 +5025,7 @@ impl SettingsView {
             answered: None,
             applied: 0,
             serves_select,
+            servable,
             provider_select,
             model_select,
             offered: Vec::new(),
@@ -5137,7 +5152,7 @@ impl SettingsView {
         };
 
         let serves = self.preferences.read(cx).serves;
-        let choices = duty::serves_choices(serves);
+        let choices = duty::serves_choices(&self.preferences.read(cx).serves_offered());
         let row = engine::row_of(&choices, &serves).map(IndexPath::new);
         self.serves_select.update(cx, |select, cx| {
             select.set_items(choices, window, cx);
@@ -5837,14 +5852,16 @@ impl SettingsView {
 
     /// The row of a Strata or a Basalt engine (D878, D888): set up by its run
     /// configuration and not here, so a line saying which file, or that none
-    /// is named — no control.
+    /// is named, or that this machine does not run it (D889) — no control.
     fn process_line(&self, kind: Kind, cx: &Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
+        let preferences = self.preferences.read(cx);
         div()
             .text_sm()
             .text_color(muted)
             .child(SharedString::from(process_line(
-                self.preferences.read(cx).process_config(kind),
+                preferences.process_config(kind),
+                duty::runs_here(kind, preferences.host),
             )))
     }
 
@@ -6808,6 +6825,29 @@ impl SettingsView {
             .placeholder(SharedString::from(t(
                 Message::SettingsEngineProfilePlaceholder,
             )))
+    }
+
+    /// Rebuild the "who rewrites" rows when which engines can be chosen, or
+    /// which one is, has actually moved: the machine is looked at after the
+    /// window may have opened (D889).
+    fn refresh_serves_choices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let servable = {
+            let preferences = self.preferences.read(cx);
+            (preferences.serves_offered(), preferences.serves)
+        };
+        if servable == self.servable {
+            return;
+        }
+        let rows_moved = servable.0 != self.servable.0;
+        self.servable = servable;
+        let choices = duty::serves_choices(&self.servable.0);
+        let row = engine::row_of(&choices, &self.servable.1).map(IndexPath::new);
+        self.serves_select.update(cx, |select, cx| {
+            if rows_moved {
+                select.set_items(choices, window, cx);
+            }
+            select.set_selected_index(row, window, cx);
+        });
     }
 
     /// Rebuild the profile rows when the list, or which of them is
@@ -9540,8 +9580,12 @@ fn on_duty_line(performer: &Performer) -> (IconName, Tone, String) {
 }
 
 /// The line of an engine process's row (D878): which run configuration sets
-/// it up, or that none is named.
-fn process_line(config: Option<&Path>) -> String {
+/// it up, or that none is named — and, once the machine is known not to run
+/// it, that instead (D889): `runs_here` is [`duty::runs_here`]'s answer.
+fn process_line(config: Option<&Path>, runs_here: Option<bool>) -> String {
+    if runs_here == Some(false) {
+        return t(Message::SettingsEngineBasaltUnavailable);
+    }
     match config {
         Some(config) => t_args(
             Message::SettingsEngineProcessConfig,
@@ -9589,6 +9633,12 @@ fn vacancy_line(vacancy: &Vacancy) -> (IconName, Tone, String) {
                 Message::SettingsEngineStateProcessNotSetUp,
                 &args!("engine" => kind.title()),
             ),
+        ),
+        // D889: chosen, on a machine that does not run it.
+        Vacancy::BasaltHasNoCard => (
+            IconName::TriangleExclamation,
+            Tone::Warn,
+            t(Message::SettingsEngineStateBasaltNoCard),
         ),
         // D888: chosen, and its row names the other engine's file.
         Vacancy::ProcessMismatch {
@@ -10581,13 +10631,28 @@ mod tests {
     fn the_row_and_banner_of_an_engine_process_say_what_sets_it_up() {
         let config = Path::new("/configs/qwen4.run.json");
         assert_eq!(
-            process_line(Some(config)),
+            process_line(Some(config), Some(true)),
             t_args(
                 Message::SettingsEngineProcessConfig,
                 &args!("path" => config.display().to_string()),
             )
         );
-        assert_eq!(process_line(None), t(Message::SettingsEngineProcessNone));
+        // Nothing is said of the card until the machine has been looked at.
+        for runs_here in [None, Some(true)] {
+            assert_eq!(
+                process_line(None, runs_here),
+                t(Message::SettingsEngineProcessNone)
+            );
+        }
+        for config in [None, Some(config)] {
+            assert_eq!(
+                process_line(config, Some(false)),
+                t(Message::SettingsEngineBasaltUnavailable)
+            );
+        }
+        let (_, tone, lines) = engine_banner(&Duty::Vacant(Vacancy::BasaltHasNoCard), false);
+        assert_eq!(tone, Tone::Warn);
+        assert_eq!(lines[0], t(Message::SettingsEngineStateBasaltNoCard));
 
         for (kind, other) in [(Kind::Strata, Kind::Basalt), (Kind::Basalt, Kind::Strata)] {
             let says = |duty: Duty| {
@@ -11136,18 +11201,21 @@ mod tests {
                 available_ram_mb: 0,
                 vram_mb: None,
                 unified_memory: false,
+                blackwell: None,
             }),
             Some(Host {
                 total_ram_mb: 16_384,
                 available_ram_mb: 4_096,
                 vram_mb: Some(16_384),
                 unified_memory: true,
+                blackwell: None,
             }),
             Some(Host {
                 total_ram_mb: 131_072,
                 available_ram_mb: 65_536,
                 vram_mb: Some(24_564),
                 unified_memory: false,
+                blackwell: None,
             }),
         ];
         let outcomes = [
@@ -11286,6 +11354,7 @@ mod tests {
             available_ram_mb: 65_536,
             vram_mb: None,
             unified_memory: false,
+            blackwell: None,
         };
         let unread = Shelf {
             dir: Path::new("/data/models"),
@@ -13125,6 +13194,56 @@ mod tests {
             }
             _ => panic!("the dialog did not open"),
         });
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// D889: a Settings window opened before the machine has been looked at
+    /// offers Basalt once a Blackwell card is found, and not before; on any
+    /// other machine it never does, with the same configuration named.
+    #[gpui::test]
+    fn the_selector_offers_basalt_once_its_card_is_found(cx: &mut gpui::TestAppContext) {
+        let root = scratch_root("basalt-card");
+        cx.update(gpui_component::init);
+        cx.update(crate::dialog::init);
+        let (preferences, vcx) = added_bench(cx, &root);
+        preferences.update(vcx, |preferences, _| {
+            preferences.host = None;
+            preferences.basalt = Some(duty::EngineProcess {
+                kind: Kind::Basalt,
+                config: PathBuf::from("/configs/basalt.run.json"),
+                starts: Some(Kind::Basalt),
+                model_name: None,
+            });
+        });
+        let shown = preferences.clone();
+        let (view, page) = cx.add_window_view(move |window, cx| {
+            SettingsView::new(shown, None, Some(Section::Engine), window, cx)
+        });
+        for (blackwell, offered) in [
+            (None, false),
+            (Some(Some(true)), true),
+            (Some(Some(false)), false),
+            (Some(None), false),
+        ] {
+            page.update(|_, cx| {
+                preferences.update(cx, |preferences, cx| {
+                    preferences.host = blackwell.map(|blackwell| Host {
+                        total_ram_mb: 32_768,
+                        available_ram_mb: 16_384,
+                        vram_mb: Some(16_303),
+                        unified_memory: false,
+                        blackwell,
+                    });
+                    cx.notify();
+                });
+            });
+            page.run_until_parked();
+            page.update(|_, cx| {
+                let rows = &view.read(cx).servable.0;
+                assert_eq!(rows.contains(&Serves::Basalt), offered, "{blackwell:?}");
+                assert_eq!(rows.len(), 4 + usize::from(offered));
+            });
+        }
         std::fs::remove_dir_all(&root).ok();
     }
 

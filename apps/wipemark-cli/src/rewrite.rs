@@ -1321,7 +1321,8 @@ fn own_engine(
             Kind::Strata => "engine.strata.config",
             Kind::Basalt => "engine.basalt.config",
         });
-        return process_engine(kind, row).map_err(|line| say(io, line));
+        return process_engine(kind, row, || wipemark_models::Host::probe().blackwell)
+            .map_err(|line| say(io, line));
     }
     if let (Decision::ModelNotHere, Some(model)) = (decision, &added) {
         return Err(say(
@@ -1375,7 +1376,9 @@ fn own_engine(
 /// The Strata or Basalt engine its row names (D881, D888), built and not
 /// started — the job's warm-up starts it — or the line that refuses: no run
 /// configuration named, one that is not an absolute path (the application
-/// reads the row the same way), or one that starts the other engine. Its
+/// reads the row the same way), one that starts the other engine, or, for
+/// Basalt, no Blackwell card on this machine (`blackwell`, asked only then:
+/// D889 — unknown is a no, as it is for the application). Its
 /// executor is the graphics card's: either runs there or not at all. Always compiled, as
 /// the endpoint is: it needs no C++ toolchain.
 ///
@@ -1386,7 +1389,11 @@ fn own_engine(
 pub(crate) fn process_engine(
     kind: Kind,
     row: Option<String>,
+    blackwell: impl FnOnce() -> Option<bool>,
 ) -> Result<(Arc<dyn RewriteEngine>, Executor), String> {
+    if kind == Kind::Basalt && blackwell() != Some(true) {
+        return Err(t(Message::CliRewriteBasaltNoCard));
+    }
     let config = row
         .filter(|row| !row.trim().is_empty())
         .map(std::path::PathBuf::from)
@@ -2313,6 +2320,20 @@ mod tests {
             r#"{"exe": "basalt", "args": ["--model", "/m/q.basalt"], "model_name": "Qwen4-35B-A3B"}"#,
         );
         let absent = dir.join("absent.run.json").to_string_lossy().into_owned();
+        let here = || Some(true);
+
+        // D889: no Blackwell card, or none known of, refuses Basalt whatever
+        // its row says; Strata is not asked.
+        for blackwell in [None, Some(false)] {
+            for row in [None, Some(basalt.clone())] {
+                let refused = process_engine(Kind::Basalt, row, || blackwell).err();
+                assert_eq!(refused, Some(t(Message::CliRewriteBasaltNoCard)));
+            }
+        }
+        process_engine(Kind::Strata, Some(strata.clone()), || {
+            panic!("the card was asked about for Strata")
+        })
+        .expect("built");
 
         for (id, kind, other, own, others) in [
             ("strata", Kind::Strata, Kind::Basalt, &strata, &basalt),
@@ -2328,7 +2349,9 @@ mod tests {
                 Some(String::new()),
                 Some("configs/qwen4.run.json".to_owned()),
             ] {
-                let refused = process_engine(kind, row.clone()).err().expect("refused");
+                let refused = process_engine(kind, row.clone(), here)
+                    .err()
+                    .expect("refused");
                 assert_eq!(
                     refused,
                     t_args(
@@ -2338,7 +2361,7 @@ mod tests {
                     "{row:?}"
                 );
             }
-            let refused = process_engine(kind, Some(others.clone()))
+            let refused = process_engine(kind, Some(others.clone()), here)
                 .err()
                 .expect("refused");
             assert_eq!(
@@ -2357,7 +2380,8 @@ mod tests {
             // application names it; the file's name when it is not there,
             // which is the engine's to refuse when it starts.
             for (row, named) in [(own, "Qwen4-35B-A3B"), (&absent, "absent")] {
-                let (engine, executor) = process_engine(kind, Some(row.clone())).expect("built");
+                let (engine, executor) =
+                    process_engine(kind, Some(row.clone()), here).expect("built");
                 assert_eq!(engine.info().model_id, format!("{id}:{named}"));
                 assert!(engine.info().local);
                 assert_eq!(executor, Executor::LocalGpu);

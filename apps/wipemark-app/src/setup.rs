@@ -963,6 +963,7 @@ mod tests {
             available_ram_mb: ram_mb / 2,
             vram_mb: Some(ram_mb),
             unified_memory: true,
+            blackwell: None,
         }
     }
 
@@ -972,6 +973,7 @@ mod tests {
             available_ram_mb: ram_mb / 2,
             vram_mb,
             unified_memory: false,
+            blackwell: None,
         }
     }
 

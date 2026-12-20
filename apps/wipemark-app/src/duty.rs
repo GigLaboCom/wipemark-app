@@ -138,7 +138,8 @@ pub enum Serves {
     /// in the window.
     Strata,
     /// A Basalt engine, the same way, by the `engine.basalt.config` row
-    /// (D888).
+    /// (D888), and only on a machine with a card it runs on ([`runs_here`],
+    /// D889).
     Basalt,
 }
 
@@ -225,14 +226,50 @@ impl Serves {
     }
 }
 
-/// The rows of the "who rewrites" selector, when `current` is stored: the
-/// four of [`Serves::ALL`], and Strata or Basalt while it is the one stored
-/// (D878, D888).
-pub fn serves_choices(current: Serves) -> Vec<Choice<Serves>> {
-    Serves::ALL
-        .into_iter()
-        .chain(current.process().map(|_| current))
-        .map(|choice| Choice::new(choice, choice.label(), choice.id()))
+/// Whether this machine runs an engine of `kind`, or `None` while the
+/// machine has not been looked at (D889).
+///
+/// Basalt's kernels are built for one architecture, NVIDIA's Blackwell — the
+/// RTX 50 series — so anything else, a card nothing could be learned of
+/// included, is a no: an engine is offered where it is known to run. Strata
+/// runs on more than one, and which is its own to say when it starts.
+pub fn runs_here(kind: Kind, host: Option<Host>) -> Option<bool> {
+    match kind {
+        Kind::Strata => Some(true),
+        Kind::Basalt => host.map(|host| host.blackwell == Some(true)),
+    }
+}
+
+/// What the "who rewrites" selector offers, when `current` is stored: the
+/// four of [`Serves::ALL`], and an engine process that can be put to work —
+/// its run configuration named among `set_up`, and this machine one it runs
+/// on (D889). The one stored is always there, so a person whose choice cannot
+/// serve sees it and can leave it (D878).
+pub fn serves_offered(
+    current: Serves,
+    set_up: &[&EngineProcess],
+    host: Option<Host>,
+) -> Vec<Serves> {
+    let ready = |kind: Kind| {
+        runs_here(kind, host) == Some(true)
+            && set_up
+                .iter()
+                .any(|process| process.kind == kind && process.mismatch().is_none())
+    };
+    let processes = Serves::KNOWN.into_iter().filter(|choice| {
+        choice
+            .process()
+            .is_some_and(|kind| *choice == current || ready(kind))
+    });
+    Serves::ALL.into_iter().chain(processes).collect()
+}
+
+/// The rows of the "who rewrites" selector, one for each of
+/// [`serves_offered`]'s.
+pub fn serves_choices(offered: &[Serves]) -> Vec<Choice<Serves>> {
+    offered
+        .iter()
+        .map(|choice| Choice::new(*choice, choice.label(), choice.id()))
         .collect()
 }
 
@@ -472,6 +509,11 @@ pub struct EngineProcess {
 }
 
 impl EngineProcess {
+    /// The engine its configuration starts, when that is the other one.
+    fn mismatch(&self) -> Option<Kind> {
+        self.starts.filter(|starts| *starts != self.kind)
+    }
+
     /// What a report names (D878, D887).
     pub fn model_id(&self) -> String {
         wipemark_engine::strata::model_id_of(&self.config, self.kind, self.model_name.as_deref())
@@ -600,6 +642,9 @@ pub enum Vacancy {
     /// named for it: its row, `engine.strata.config` or
     /// `engine.basalt.config`, is empty (D878, D888).
     ProcessNotSetUp(Kind),
+    /// A Basalt engine is chosen, and no card it runs on was found here
+    /// ([`runs_here`], D889).
+    BasaltHasNoCard,
     /// One of the two is chosen and its row names a run configuration that
     /// starts the other (D888): said before anything starts, and never
     /// answered by the engine the file happens to name.
@@ -702,12 +747,19 @@ pub fn on_duty(roster: &Roster, role: Role, pick: Pick) -> Duty {
     // Exclusive, as `MachineOnly` is: a Strata or a Basalt engine that
     // cannot start is a refusal, never another engine (D878, D888).
     if let Some(kind) = serves.process() {
+        // The card before the configuration: without one, nothing the row
+        // could say would help (D889).
+        match runs_here(kind, roster.host) {
+            None => return Duty::Vacant(Vacancy::Starting),
+            Some(false) => return Duty::Vacant(Vacancy::BasaltHasNoCard),
+            Some(true) => {}
+        }
         let named = match kind {
             Kind::Strata => roster.strata,
             Kind::Basalt => roster.basalt,
         };
         return match named {
-            Some(process) => match process.starts.filter(|starts| *starts != kind) {
+            Some(process) => match process.mismatch() {
                 Some(starts) => Duty::Vacant(Vacancy::ProcessMismatch {
                     chosen: kind,
                     starts,
@@ -1197,6 +1249,7 @@ mod tests {
             available_ram_mb: total_ram_mb / 2,
             vram_mb: None,
             unified_memory: false,
+            blackwell: None,
         }
     }
 
@@ -1517,6 +1570,7 @@ mod tests {
             available_ram_mb: 2048,
             vram_mb: None,
             unified_memory: false,
+            blackwell: None,
         });
         let duty = on_duty(&bench.roster(), Role::Rewrite, Pick::Live);
         let served = local(&duty);
@@ -1651,6 +1705,58 @@ mod tests {
         );
     }
 
+    /// A PC whose NVIDIA cards said this of being a Blackwell.
+    fn with_a_card(blackwell: Option<bool>) -> Host {
+        Host {
+            blackwell,
+            ..a_machine_of(32_768)
+        }
+    }
+
+    /// D889: Basalt serves on a machine with a Blackwell card and on no
+    /// other — none found, another architecture, or nothing known of it —
+    /// whatever its row says; until the machine has been looked at the
+    /// engine is on its way. Strata is not asked about its card here.
+    #[test]
+    fn basalt_serves_only_where_there_is_a_card_it_runs_on() {
+        let no_card = Duty::Vacant(Vacancy::BasaltHasNoCard);
+        let basalt = process(Kind::Basalt, Some(Kind::Basalt));
+        let strata = process(Kind::Strata, Some(Kind::Strata));
+        for (host, under_basalt) in [
+            (None, Duty::Vacant(Vacancy::Starting)),
+            (Some(with_a_card(None)), no_card.clone()),
+            (Some(with_a_card(Some(false))), no_card),
+            (
+                Some(with_a_card(Some(true))),
+                Duty::assigned(Performer::Process(basalt.clone())),
+            ),
+        ] {
+            let mut bench = Bench::new().asking(Serves::Basalt).with_a_local_rewriter();
+            bench.host = host;
+            bench.strata = Some(strata.clone());
+            bench.basalt = Some(basalt.clone());
+            assert_eq!(
+                on_duty(&bench.roster(), Role::Rewrite, Pick::Live),
+                under_basalt,
+                "{host:?}"
+            );
+            let bench = bench.asking(Serves::Strata);
+            assert_eq!(
+                on_duty(&bench.roster(), Role::Rewrite, Pick::Live),
+                Duty::assigned(Performer::Process(strata.clone())),
+                "{host:?}"
+            );
+        }
+
+        // Said before the row is: naming a configuration would not help.
+        let mut bench = Bench::new().asking(Serves::Basalt);
+        bench.host = Some(with_a_card(Some(false)));
+        assert_eq!(
+            on_duty(&bench.roster(), Role::Rewrite, Pick::Live),
+            Duty::Vacant(Vacancy::BasaltHasNoCard)
+        );
+    }
+
     /// The run configuration named for `kind`, which starts `starts`.
     fn process(kind: Kind, starts: Option<Kind>) -> EngineProcess {
         EngineProcess {
@@ -1686,6 +1792,7 @@ mod tests {
             bench
                 .keys
                 .insert("https://api.openai.com".to_owned(), KeyState::Stored);
+            bench.host = Some(with_a_card(Some(true)));
             // Both are set up; the one chosen answers.
             bench.strata = Some(process(Kind::Strata, Some(Kind::Strata)));
             bench.basalt = Some(process(Kind::Basalt, Some(Kind::Basalt)));
@@ -1746,6 +1853,7 @@ mod tests {
     #[test]
     fn a_configuration_of_the_other_engine_is_a_mismatch() {
         let mut bench = Bench::new().asking(Serves::Strata).with_a_local_rewriter();
+        bench.host = Some(with_a_card(Some(true)));
         bench.strata = Some(process(Kind::Strata, Some(Kind::Basalt)));
         bench.basalt = Some(process(Kind::Basalt, Some(Kind::Strata)));
         assert_eq!(
@@ -1767,22 +1875,53 @@ mod tests {
         );
     }
 
-    /// D878, D888: the stored value reads back, and the selector offers
-    /// Strata or Basalt only while it is the one stored.
+    /// D878, D888, D889: the stored value reads back, and the selector
+    /// offers an engine process that can be put to work — its own
+    /// configuration named, and for Basalt a card it runs on — or the one
+    /// stored, so that it can be left.
     #[test]
-    fn an_engine_process_is_offered_only_while_it_is_the_stored_choice() {
-        let processes = [(Serves::Strata, "strata"), (Serves::Basalt, "basalt")];
-        for (serves, id) in processes {
+    fn an_engine_process_is_offered_when_it_can_serve_or_is_the_stored_choice() {
+        let offered = |current: Serves, set_up: &[&EngineProcess], host: Option<Host>| {
+            serves_offered(current, set_up, host)
+                .into_iter()
+                .filter(|choice| choice.process().is_some())
+                .collect::<Vec<_>>()
+        };
+        let strata = process(Kind::Strata, Some(Kind::Strata));
+        let basalt = process(Kind::Basalt, Some(Kind::Basalt));
+        let both = [&strata, &basalt];
+        let blackwell = Some(with_a_card(Some(true)));
+
+        for (serves, id) in [(Serves::Strata, "strata"), (Serves::Basalt, "basalt")] {
             assert_eq!(Serves::parse(id), Some(serves));
             assert_eq!(serves.id(), id);
-            let stored = serves_choices(serves);
-            assert_eq!(stored.len(), 5, "the four and the one stored");
-            assert!(stored.iter().any(|choice| *choice.item() == serves));
-            assert!(Serves::ALL.iter().all(|four| *four != serves));
+            for host in [
+                None,
+                Some(with_a_card(None)),
+                Some(with_a_card(Some(false))),
+            ] {
+                assert_eq!(offered(serves, &[], host), [serves], "stored: {host:?}");
+            }
         }
-        for serves in Serves::ALL {
-            assert_eq!(serves.process(), None);
-            assert_eq!(serves_choices(serves).len(), 4, "offered under {serves:?}");
+        for current in Serves::ALL {
+            assert_eq!(current.process(), None);
+            // Nothing named, nothing offered, whatever the card.
+            assert_eq!(serves_offered(current, &[], blackwell).len(), 4);
+            assert_eq!(
+                offered(current, &both, blackwell),
+                [Serves::Strata, Serves::Basalt]
+            );
+            // Both named, and no Blackwell here, or none known of.
+            for host in [
+                None,
+                Some(with_a_card(None)),
+                Some(with_a_card(Some(false))),
+            ] {
+                assert_eq!(offered(current, &both, host), [Serves::Strata], "{host:?}");
+            }
+            // A row that names the other engine's file cannot serve.
+            let crossed = process(Kind::Basalt, Some(Kind::Strata));
+            assert_eq!(offered(current, &[&crossed], blackwell), []);
         }
     }
 
@@ -2147,6 +2286,7 @@ mod tests {
             available_ram_mb: 1024,
             vram_mb: None,
             unified_memory: false,
+            blackwell: None,
         });
 
         let duty = on_duty(&bench.roster(), Role::Rewrite, Pick::Live);
@@ -2408,9 +2548,11 @@ mod tests {
             available_ram_mb: 20_000,
             vram_mb: None,
             unified_memory: false,
+            blackwell: None,
         };
         let mac = Host {
             unified_memory: true,
+            blackwell: None,
             vram_mb: Some(16_000),
             total_ram_mb: 16_000,
             available_ram_mb: 8_000,

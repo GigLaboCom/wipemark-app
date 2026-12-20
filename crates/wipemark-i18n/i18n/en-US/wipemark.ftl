@@ -691,6 +691,7 @@ settings-engine-state-ready-machine = Configured, and the document would not lea
 settings-engine-state-ready-process = Configured, and the document would not leave this machine: a { $engine } engine runs here, set up by { $config }.
 settings-engine-state-process-not-set-up = A { $engine } engine is chosen to rewrite, and no run configuration is named for it. Name one, or choose another answer to “{ settings-engine-serves-title }”.
 settings-engine-state-process-mismatch = A { $engine } engine is chosen to rewrite, and the run configuration named for it starts a { $starts } one: { $config }. They are told apart by the model: Basalt’s is a .basalt file. Name a { $engine } configuration, or choose another answer to “{ settings-engine-serves-title }”.
+settings-engine-state-basalt-no-card = A Basalt engine is chosen to rewrite, and it runs only on an NVIDIA Blackwell card (RTX 50 series). None was found on this computer. Choose another answer to “{ settings-engine-serves-title }”.
 # The role fell to this machine and the model chosen for it is not on
 # the disk. Deliberately not a warning: nothing is broken, something is
 # unfinished.
@@ -746,7 +747,8 @@ settings-engine-serves-basalt = A Basalt engine on this machine
 settings-engine-strata-title = Strata engine
 settings-engine-strata-description = Used when “{ settings-engine-serves-title }” is a Strata engine: an engine program on this machine, started from the run configuration Strata’s own launcher writes, and spoken to directly. It is set up by that file, not on this page.
 settings-engine-basalt-title = Basalt engine
-settings-engine-basalt-description = Used when “{ settings-engine-serves-title }” is a Basalt engine: an engine program on this machine, started from a run configuration that names its .basalt model file, and spoken to directly. It is set up by that configuration, not on this page.
+settings-engine-basalt-description = Used when “{ settings-engine-serves-title }” is a Basalt engine: an engine program on this machine, started from a run configuration that names its .basalt model file, and spoken to directly. It runs only on an NVIDIA Blackwell card (RTX 50 series). It is set up by that configuration, not on this page.
+settings-engine-basalt-unavailable = Not available on this computer: it needs an NVIDIA Blackwell card (RTX 50 series), and none was found.
 settings-engine-process-config = Set up by its run configuration: { $path }
 settings-engine-process-none = Not set up: no run configuration is named.
 # $reason is the sentence describing what the first choice could not do.
@@ -1901,6 +1903,7 @@ cli-rewrite-model-not-here = The model chosen for rewriting, { $id }, is not on 
 cli-rewrite-added-model-not-here = The model chosen for rewriting, { $id }, is one you added, and its file has changed or is gone; wipemark-cli models verify { $id } says which. Nothing was rewritten.
 cli-rewrite-process-not-set-up = Rewriting is set to use a { $engine } engine, and no run configuration is named for it. Name one in the application's settings, or choose another answer to who rewrites. Nothing was rewritten.
 cli-rewrite-process-mismatch = Rewriting is set to use a { $engine } engine, and the run configuration named for it starts a { $starts } one: { $config }. They are told apart by the model: Basalt's is a .basalt file. Name a { $engine } configuration in the application's settings, or choose another answer to who rewrites. Nothing was rewritten.
+cli-rewrite-basalt-no-card = Rewriting is set to use a Basalt engine, which runs only on an NVIDIA Blackwell card (RTX 50 series). None was found on this computer. Choose another answer to who rewrites in the application's settings. Nothing was rewritten.
 cli-rewrite-unavailable = Nothing was rewritten: { $reason }
 cli-rewrite-failed = Nothing was rewritten: the job failed ({ $reason }).
 cli-rewrite-cancelled = Cancelled. Nothing was written.
