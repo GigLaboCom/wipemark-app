@@ -2267,6 +2267,16 @@ mod tests {
         assert_eq!(engine.info().model_id, "strata:Qwen4-35B-A3B");
         assert!(engine.info().local);
         assert_eq!(executor, Executor::LocalGpu);
+        // D887: a Basalt engine, told by its model file, is named as one.
+        let basalt = dir.join("basalt.run.json");
+        std::fs::write(
+            &basalt,
+            r#"{"exe": "basalt", "args": ["--model", "/m/q.basalt"], "model_name": "Qwen4-35B-A3B"}"#,
+        )
+        .expect("a run configuration");
+        let (engine, _) =
+            strata_engine(Some(basalt.to_string_lossy().into_owned())).expect("built");
+        assert_eq!(engine.info().model_id, "basalt:Qwen4-35B-A3B");
         let absent = dir.join("absent.run.json");
         let (engine, _) =
             strata_engine(Some(absent.to_string_lossy().into_owned())).expect("built");

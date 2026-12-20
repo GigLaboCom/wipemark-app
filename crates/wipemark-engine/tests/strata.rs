@@ -6,7 +6,8 @@
 //!
 //! A pack's tokenizer is written for each test: the GPT-2 byte alphabet, a
 //! few merges and Qwen's markers, and the parts of Qwen4's chat template
-//! the engine recognises.
+//! the engine recognises. A Basalt engine is the same fake over a small
+//! `.basalt` model file holding the same tokenizer.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -15,6 +16,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
+use wipemark_engine::strata::basalt;
+use wipemark_engine::strata::chat::{Family, Piece};
 use wipemark_engine::strata::tokenizer::Tokenizer;
 use wipemark_engine::{
     CancellationToken, ChatRefusal, ChatRequest, EngineError, FinishReason, LoadProgress, LoadSink,
@@ -117,6 +120,37 @@ fn write_tokenizer(dir: &Path, template: &str) {
     write("chat_template.jinja", template.to_owned());
 }
 
+/// The tokenizer in `dir` as a one-file Basalt model at `path`, whose
+/// metadata names `protocol` as its chat's. Little endian: a 64 KiB header
+/// — magic, version 2, the number of sections, then 128 bytes for each:
+/// name, offset, size — and the sections after it.
+fn write_basalt(path: &Path, dir: &Path, protocol: &str) {
+    let meta = json!({ "gguf_kv": { "tokenizer.chat_protocol": protocol } });
+    let mut sections = vec![("meta".to_owned(), meta.to_string().into_bytes())];
+    for name in [
+        "merges.txt",
+        "token_type.json",
+        "tokenizer.json",
+        "vocab.json",
+    ] {
+        let bytes = std::fs::read(dir.join(name)).expect(name);
+        sections.push((format!("tokenizer/{name}"), bytes));
+    }
+    let mut file = vec![0u8; 64 << 10];
+    file[..8].copy_from_slice(b"BASALTMF");
+    file[8..12].copy_from_slice(&2u32.to_le_bytes());
+    file[12..16].copy_from_slice(&5u32.to_le_bytes());
+    for (n, (name, bytes)) in sections.iter().enumerate() {
+        let at = 64 + n * 128;
+        let offset = file.len() as u64;
+        file[at..at + name.len()].copy_from_slice(name.as_bytes());
+        file[at + 64..at + 72].copy_from_slice(&offset.to_le_bytes());
+        file[at + 72..at + 80].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+        file.extend_from_slice(bytes);
+    }
+    std::fs::write(path, file).expect("a Basalt model");
+}
+
 /// One test's engine: a pack, a run configuration over the fake, and its
 /// log of every line the fake read.
 struct Rig {
@@ -172,6 +206,26 @@ impl Rig {
             config: path,
             log,
         }
+    }
+
+    /// The fake as a Basalt engine: the model is one file in the directory
+    /// the engine starts in, its chat's protocol `protocol`, and the run
+    /// configuration names no tokenizer.
+    fn basalt(name: &str, protocol: &str) -> Rig {
+        let rig = Rig::with(
+            name,
+            "answer",
+            "Hello world",
+            BTreeMap::from([
+                ("args", json!(["--model", "model.basalt", "--kv", "int8"])),
+                ("tokenizer", serde_json::Value::Null),
+            ]),
+        );
+        let pack = rig.scratch.0.join("pack");
+        let model = rig.scratch.0.join("model.basalt");
+        write_basalt(&model, &pack.join("tokenizer"), protocol);
+        std::fs::remove_dir_all(pack).expect("no pack beside the model");
+        rig
     }
 
     fn engine(&self) -> StrataEngine {
@@ -672,6 +726,76 @@ async fn what_cannot_run_is_refused_before_a_process_starts() {
     assert_eq!(rig.starts(), 0);
 }
 
+/// D886, D887: a Basalt model carries its tokenizer and names its chat
+/// format, so nothing else is needed — the same prompt reaches the engine —
+/// and the engine is named for what it is.
+#[tokio::test]
+async fn a_basalt_engine_is_spoken_to_from_its_model_file_alone() {
+    let rig = Rig::basalt("basalt", "qwen4");
+    let config = StrataConfig::of(&rig.config);
+    assert_eq!(config.model_id, "basalt:fake-model");
+    let engine = StrataEngine::new(StrataConfig {
+        quit_wait: Duration::from_secs(5),
+        ..config
+    });
+    let done = engine
+        .complete(
+            request(SamplingParams::default()),
+            flume::unbounded().0,
+            CancellationToken::new(),
+        )
+        .await
+        .expect("an answer");
+    assert_eq!(done.text, "Hello world");
+    assert_eq!(engine.info().model_id, "basalt:fake-model");
+    let heard = rig.heard();
+    assert_eq!(heard[0], "ARGV --serve --model model.basalt --kv int8");
+
+    let pack = Rig::new("basalt-beside", "answer");
+    pack.engine()
+        .complete(
+            request(SamplingParams::default()),
+            flume::unbounded().0,
+            CancellationToken::new(),
+        )
+        .await
+        .expect("an answer");
+    let asked = |heard: Vec<String>| heard.into_iter().find(|line| line.starts_with("GEN "));
+    assert!(asked(heard.clone()).is_some());
+    assert_eq!(asked(heard), asked(pack.heard()), "the prompt, id for id");
+}
+
+#[tokio::test]
+async fn a_basalt_model_that_cannot_be_spoken_to_is_refused_before_a_process_starts() {
+    // A chat this build does not write.
+    let rig = Rig::basalt("basalt-protocol", "hy4");
+    assert!(matches!(
+        rig.engine().warmup().await,
+        Err(EngineError::Unavailable(Unavailable::ChatFormat(
+            ChatRefusal::Unrecognised
+        )))
+    ));
+    assert_eq!(rig.starts(), 0);
+
+    // A file that is no Basalt model, and then no file.
+    let model = rig.scratch.0.join("model.basalt");
+    std::fs::write(&model, b"GGUF").unwrap();
+    match rig.engine().warmup().await {
+        Err(EngineError::Unavailable(Unavailable::LoadFailed { detail })) => {
+            assert!(detail.contains("model.basalt is not a Basalt"), "{detail}");
+        }
+        other => panic!("no Basalt model, got {other:?}"),
+    }
+    std::fs::remove_file(&model).unwrap();
+    match rig.engine().warmup().await {
+        Err(EngineError::Unavailable(Unavailable::NoSuchFile { path })) => {
+            assert_eq!(path, model);
+        }
+        other => panic!("no model file, got {other:?}"),
+    }
+    assert_eq!(rig.starts(), 0);
+}
+
 /// The tokenizer against ids Strata's own tokenizer gave for the same text
 /// over Qwen4-35B-A3B's pack (`tests/fixtures/strata-qwen4-ids.json`), and
 /// the Wipemark prompt against the ids its server sends. Needs the pack's
@@ -685,6 +809,30 @@ fn the_tokenizer_matches_stratas_own_over_a_real_pack() {
         return;
     };
     let tokenizer = Tokenizer::load(Path::new(&dir)).expect("the pack's tokenizer");
+    let template = std::fs::read_to_string(Path::new(&dir).join("chat_template.jinja")).ok();
+    let family = Family::of(template.as_deref()).expect("a template this build writes");
+    matches_the_fixture(&tokenizer, family);
+}
+
+/// The same ids out of a real Basalt model file: its tokenizer's files are
+/// not Strata's byte for byte, and its ids are. Needs Qwen4-35B-A3B's
+/// `.basalt` — `WIPEMARK_TEST_BASALT_MODEL=<file>` — and skips without it.
+#[test]
+#[ignore = "needs a Basalt model file: WIPEMARK_TEST_BASALT_MODEL=<file>"]
+fn the_tokenizer_of_a_real_basalt_model_gives_the_same_ids() {
+    let Some(path) = std::env::var_os("WIPEMARK_TEST_BASALT_MODEL") else {
+        eprintln!("WIPEMARK_TEST_BASALT_MODEL is not set; skipped");
+        return;
+    };
+    let model = basalt::read(Path::new(&path)).expect("the model file");
+    assert_eq!(model.protocol.as_deref(), Some("qwen4"));
+    let family = Family::of_protocol(model.protocol.as_deref(), model.template.as_deref())
+        .expect("a chat this build writes");
+    matches_the_fixture(&model.tokenizer, family);
+}
+
+/// Every text and the whole prompt of `tests/fixtures/strata-qwen4-ids.json`.
+fn matches_the_fixture(tokenizer: &Tokenizer, family: Family) {
     let fixture: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/strata-qwen4-ids.json")).expect("the fixture");
     let ids = |value: &serde_json::Value| -> Vec<u32> {
@@ -700,17 +848,14 @@ fn the_tokenizer_matches_stratas_own_over_a_real_pack() {
         assert_eq!(tokenizer.encode(text), ids(&case[1]), "{text:?}");
         assert_eq!(tokenizer.decode(&ids(&case[1])), text);
     }
-    let template = std::fs::read_to_string(Path::new(&dir).join("chat_template.jinja")).ok();
-    let family = wipemark_engine::strata::chat::Family::of(template.as_deref())
-        .expect("the pack's template is one this build writes");
     let prompt = &fixture["prompt"];
     let mut encoded = Vec::new();
     for piece in family.render(prompt["system"].as_str(), prompt["user"].as_str().unwrap()) {
         match piece {
-            wipemark_engine::strata::chat::Piece::Special(marker) => {
+            Piece::Special(marker) => {
                 encoded.push(tokenizer.special(marker).expect(marker));
             }
-            wipemark_engine::strata::chat::Piece::Text(text) => {
+            Piece::Text(text) => {
                 encoded.extend(tokenizer.encode(&text));
             }
         }

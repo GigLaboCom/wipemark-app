@@ -1641,8 +1641,9 @@ pub fn read_engine_serves(store: &Store) -> Serves {
     }
 }
 
-/// The Strata run configuration the row names and the model the file names
-/// in its `model_name`, or `None` — the row empty, absent, not text or not
+/// The Strata run configuration the row names, with the engine it starts
+/// (Strata or Basalt, D887) and the model the file names in its
+/// `model_name`, or `None` — the row empty, absent, not text or not
 /// an absolute path (warned about and left in the row, as
 /// [`read_models_dir`] reads its folder). Read with the rows at launch, so
 /// the duty names the engine without reading a file (D878). A file that is
@@ -1662,10 +1663,11 @@ pub fn read_engine_strata(store: &Store) -> Option<Strata> {
         );
         return None;
     }
-    let model_name = wipemark_engine::strata::model_name_of(&path);
+    let served = wipemark_engine::strata::served_by(&path);
     Some(Strata {
         config: path,
-        model_name,
+        kind: served.kind,
+        model_name: served.model_name,
     })
 }
 
@@ -2203,6 +2205,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
 
+    use wipemark_engine::strata::Kind;
     use wipemark_i18n::LanguagePreference;
     use wipemark_models::manifest::Role;
     use wipemark_store::Store;
@@ -2656,29 +2659,41 @@ mod tests {
             .expect("seed");
         let unread = Strata {
             config: config.clone(),
+            kind: Kind::Strata,
             model_name: None,
         };
         assert_eq!(read_engine_strata(&store), Some(unread.clone()));
         assert_eq!(read_all(&store).strata, Some(unread));
 
         let dir = scratch("strata-config");
-        let named = dir.join("qwen4.run.json");
-        fs::write(
-            &named,
-            r#"{"exe": "strata", "tokenizer": "t", "model_name": "Qwen4-35B-A3B"}"#,
-        )
-        .expect("a run configuration");
-        store
-            .settings()
-            .set(ENGINE_STRATA_CONFIG_KEY, named.to_str().expect("text"))
-            .expect("seed");
-        assert_eq!(
-            read_engine_strata(&store),
-            Some(Strata {
-                config: named,
-                model_name: Some("Qwen4-35B-A3B".to_owned()),
-            })
-        );
+        // The engine is told by the model it is given (D887).
+        for (kind, file, text) in [
+            (
+                Kind::Strata,
+                "qwen4.run.json",
+                r#"{"exe": "strata", "tokenizer": "t", "model_name": "Qwen4-35B-A3B"}"#,
+            ),
+            (
+                Kind::Basalt,
+                "basalt.run.json",
+                r#"{"exe": "basalt", "args": ["--model", "/m/q.basalt"], "model_name": "Qwen4-35B-A3B"}"#,
+            ),
+        ] {
+            let named = dir.join(file);
+            fs::write(&named, text).expect("a run configuration");
+            store
+                .settings()
+                .set(ENGINE_STRATA_CONFIG_KEY, named.to_str().expect("text"))
+                .expect("seed");
+            assert_eq!(
+                read_engine_strata(&store),
+                Some(Strata {
+                    config: named,
+                    kind,
+                    model_name: Some("Qwen4-35B-A3B".to_owned()),
+                })
+            );
+        }
 
         for unusable in ["", "  ", "configs/qwen4.run.json"] {
             store

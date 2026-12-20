@@ -1245,6 +1245,7 @@ enum Wanted {
     /// the file is read when it starts.
     Strata {
         config: PathBuf,
+        kind: wipemark_engine::strata::Kind,
         model_name: Option<String>,
     },
 }
@@ -1290,6 +1291,7 @@ impl Reading {
             },
             Some(Performer::Strata(strata)) => Wanted::Strata {
                 config: strata.config.clone(),
+                kind: strata.kind,
                 model_name: strata.model_name.clone(),
             },
         }

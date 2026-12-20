@@ -10549,6 +10549,7 @@ mod tests {
         let (_, tone, lines) = engine_banner(
             &Duty::assigned(Performer::Strata(duty::Strata {
                 config: config.to_owned(),
+                kind: wipemark_engine::strata::Kind::Strata,
                 model_name: Some("Qwen4-35B-A3B".to_owned()),
             })),
             false,

@@ -37,6 +37,9 @@ wipemark-secret.workspace = true
 ureq.workspace = true
 # The two wire formats' bodies and every streamed payload.
 serde_json.workspace = true
+# The two keys read off a Basalt model file's metadata, twelve megabytes of
+# JSON whose rest is skipped without being kept (src/strata/basalt.rs, D886).
+serde.workspace = true
 # The Strata engine's tokenizer (src/strata/tokenizer.rs, D876): the
 # pre-tokenizer's regular expression, with the Unicode classes it names.
 # Already in the lock through the tree: an edge, no package.

@@ -429,21 +429,25 @@ pub struct Remote {
     pub on_this_machine: bool,
 }
 
-/// A Strata engine on this machine (D878): the run configuration it is
-/// started from, which is all this module knows of it — the program, its
-/// pack and its arguments are the file's, read when the engine starts.
+/// A Strata engine on this machine, or a Basalt one, which speaks the same
+/// protocol (D878, D887): the run configuration it is started from, which is
+/// all this module knows of it — the program, its model and its arguments
+/// are the file's, read when the engine starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Strata {
     pub config: PathBuf,
+    /// Which of the two the configuration starts, read with the rows at
+    /// launch; Strata when it did not read.
+    pub kind: wipemark_engine::strata::Kind,
     /// The configuration's `model_name`, read with the rows at launch;
     /// `None` when it names none or did not read (unknown).
     pub model_name: Option<String>,
 }
 
 impl Strata {
-    /// What a report names (D878).
+    /// What a report names (D878, D887).
     pub fn model_id(&self) -> String {
-        wipemark_engine::strata::model_id_of(&self.config, self.model_name.as_deref())
+        wipemark_engine::strata::model_id_of(&self.config, self.kind, self.model_name.as_deref())
     }
 }
 
@@ -1125,6 +1129,8 @@ fn machine_engine(
 
 #[cfg(test)]
 mod tests {
+    use wipemark_engine::strata::Kind;
+
     use super::*;
     use crate::engine::BaseUrl;
     use crate::models;
@@ -1611,6 +1617,7 @@ mod tests {
             .insert("https://api.openai.com".to_owned(), KeyState::Stored);
         let named = Strata {
             config: PathBuf::from("/configs/qwen4.run.json"),
+            kind: Kind::Strata,
             model_name: Some("Qwen4-35B-A3B".to_owned()),
         };
         bench.strata = Some(named.clone());
@@ -1631,6 +1638,12 @@ mod tests {
             ..named.clone()
         });
         assert_eq!(unnamed.info().model_id, "strata:qwen4");
+        // D887: a Basalt engine is served the same way and says its name.
+        let basalt = Performer::Strata(Strata {
+            kind: Kind::Basalt,
+            ..named.clone()
+        });
+        assert_eq!(basalt.info().model_id, "basalt:Qwen4-35B-A3B");
 
         // Not named: a refusal that says so — never the model on this
         // machine, never the endpoint.
@@ -1673,17 +1686,23 @@ mod tests {
     /// engine, built and not started — never a fake, never a local model.
     #[test]
     fn engine_for_hands_a_strata_performer_a_strata_engine_that_starts_nothing() {
-        let performer = Performer::Strata(Strata {
-            config: PathBuf::from("/nonexistent/qwen4.run.json"),
-            model_name: Some("Qwen4-35B-A3B".to_owned()),
-        });
-        let engine = engine_for(&performer, &LocalOptions::default(), None).expect("built");
-        let info = engine.info();
-        // The engine's identity is the duty's: one name for one engine.
-        assert_eq!(info.model_id, performer.info().model_id);
-        assert_eq!(info.model_id, "strata:Qwen4-35B-A3B");
-        assert!(info.local);
-        assert_ne!(info.vendor, Vendor::Unknown);
+        for (kind, named) in [
+            (Kind::Strata, "strata:Qwen4-35B-A3B"),
+            (Kind::Basalt, "basalt:Qwen4-35B-A3B"),
+        ] {
+            let performer = Performer::Strata(Strata {
+                config: PathBuf::from("/nonexistent/qwen4.run.json"),
+                kind,
+                model_name: Some("Qwen4-35B-A3B".to_owned()),
+            });
+            let engine = engine_for(&performer, &LocalOptions::default(), None).expect("built");
+            let info = engine.info();
+            // The engine's identity is the duty's: one name for one engine.
+            assert_eq!(info.model_id, performer.info().model_id);
+            assert_eq!(info.model_id, named);
+            assert!(info.local);
+            assert_ne!(info.vendor, Vendor::Unknown);
+        }
     }
 
     #[test]
