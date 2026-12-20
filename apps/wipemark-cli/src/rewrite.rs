@@ -56,7 +56,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
-use wipemark_engine::{RewriteEngine, Unavailable};
+use wipemark_engine::strata::{self, Kind};
+use wipemark_engine::{RewriteEngine, StrataConfig, StrataEngine, Unavailable};
 use wipemark_i18n::{args, t, t_args, FluentArgs, Message};
 use wipemark_intake::inplace::{self, Keep};
 use wipemark_log::Elided;
@@ -1143,10 +1144,11 @@ pub(crate) enum Decision {
     NoModel,
     /// A model is chosen and not here whole.
     ModelNotHere,
-    /// A Strata engine on this machine (`engine.serves` is `strata`, D881):
-    /// this command starts it from the run configuration the application's
-    /// `engine.strata.config` row names, as the application would.
-    Strata,
+    /// A Strata or a Basalt engine on this machine (`engine.serves` is
+    /// `strata` or `basalt`, D881, D888): this command starts it from the run
+    /// configuration the application's `engine.strata.config` or
+    /// `engine.basalt.config` row names, as the application would.
+    Process(Kind),
 }
 
 /// Who would answer, from the two engine rows and the model's state —
@@ -1154,7 +1156,7 @@ pub(crate) enum Decision {
 /// and a refusal naming the application for the rest.
 ///
 /// `serves` is `engine.serves` (`machine`, `endpoint`, `machine-first`,
-/// `endpoint-first`, `strata`; absent or unknown is the default,
+/// `endpoint-first`, `strata`, `basalt`; absent or unknown is the default,
 /// `endpoint-first`);
 /// `provider` is `engine.provider`, an endpoint only when it is `ollama` or
 /// `openai-compatible` (absent or unknown is `off`, the application's
@@ -1176,7 +1178,8 @@ pub(crate) fn decide(
         }
     };
     match serves.map(str::trim) {
-        Some("strata") => Decision::Strata,
+        Some("strata") => Decision::Process(Kind::Strata),
+        Some("basalt") => Decision::Process(Kind::Basalt),
         Some("endpoint") => Decision::NeedsAppForEndpoint,
         Some("machine") => machine(),
         Some("machine-first") => {
@@ -1212,9 +1215,10 @@ pub(crate) fn decide_reading(
 ) -> Decision {
     let configured = matches!(provider, Some("ollama" | "openai-compatible"));
     let refused_whatever_the_file = match serves.map(str::trim) {
-        // No model file is read for a Strata engine: its run configuration
-        // says what it starts (D881).
-        Some("strata") => return Decision::Strata,
+        // No model file is read for a Strata or a Basalt engine: its run
+        // configuration says what it starts (D881).
+        Some("strata") => return Decision::Process(Kind::Strata),
+        Some("basalt") => return Decision::Process(Kind::Basalt),
         Some("endpoint") => true,
         Some("machine" | "machine-first") => false,
         _ => configured,
@@ -1312,8 +1316,12 @@ fn own_engine(
                 .as_ref()
                 .map(|model| (model.id.clone(), model.entry.ctx))
         });
-    if decision == Decision::Strata {
-        return strata_engine(engine_row("engine.strata.config")).map_err(|line| say(io, line));
+    if let Decision::Process(kind) = decision {
+        let row = engine_row(match kind {
+            Kind::Strata => "engine.strata.config",
+            Kind::Basalt => "engine.basalt.config",
+        });
+        return process_engine(kind, row).map_err(|line| say(io, line));
     }
     if let (Decision::ModelNotHere, Some(model)) = (decision, &added) {
         return Err(say(
@@ -1364,27 +1372,49 @@ fn own_engine(
     }
 }
 
-/// The Strata engine the `engine.strata.config` row names (D881), built and
-/// not started — the job's warm-up starts it — or the line that refuses:
-/// no run configuration named, or one that is not an absolute path (the
-/// application reads the row the same way). Its executor is the graphics
-/// card's: a Strata engine runs there or not at all. Always compiled, as
+/// The Strata or Basalt engine its row names (D881, D888), built and not
+/// started — the job's warm-up starts it — or the line that refuses: no run
+/// configuration named, one that is not an absolute path (the application
+/// reads the row the same way), or one that starts the other engine. Its
+/// executor is the graphics card's: either runs there or not at all. Always compiled, as
 /// the endpoint is: it needs no C++ toolchain.
 ///
 /// No process outlives the command: the job's thread holds the engine's
 /// last reference, which this command lets go of before it hands back its
 /// exit code (D740), and dropping the engine ends its process and waits
 /// for it.
-pub(crate) fn strata_engine(
+pub(crate) fn process_engine(
+    kind: Kind,
     row: Option<String>,
 ) -> Result<(Arc<dyn RewriteEngine>, Executor), String> {
     let config = row
         .filter(|row| !row.trim().is_empty())
         .map(std::path::PathBuf::from)
         .filter(|path| path.is_absolute())
-        .ok_or_else(|| t(Message::CliRewriteStrataNotSetUp))?;
-    tracing::info!(config = %config.display(), "this command's own engine is a Strata engine");
-    let engine = wipemark_engine::StrataEngine::new(wipemark_engine::StrataConfig::of(config));
+        .ok_or_else(|| {
+            t_args(
+                Message::CliRewriteProcessNotSetUp,
+                &args!("engine" => kind.title()),
+            )
+        })?;
+    let served = strata::served_by(&config);
+    if let Some(starts) = served.kind.filter(|starts| *starts != kind) {
+        return Err(t_args(
+            Message::CliRewriteProcessMismatch,
+            &args!(
+                "engine" => kind.title(),
+                "starts" => starts.title(),
+                "config" => config.display().to_string(),
+            ),
+        ));
+    }
+    tracing::info!(
+        config = %config.display(),
+        "this command's own engine is a {} engine",
+        kind.title()
+    );
+    let model_id = strata::model_id_of(&config, kind, served.model_name.as_deref());
+    let engine = StrataEngine::new(StrataConfig::new(kind, model_id, config));
     Ok((Arc::new(engine), Executor::LocalGpu))
 }
 
@@ -2223,8 +2253,35 @@ mod tests {
             (Some("sometimes"), Some("anthropic"), false, false, NoModel),
             // D881: a Strata engine is this machine's, whatever the
             // endpoint rows say, and whatever model is chosen.
-            (Some("strata"), Some("ollama"), true, true, Decision::Strata),
-            (Some("strata"), None, false, false, Decision::Strata),
+            (
+                Some("strata"),
+                Some("ollama"),
+                true,
+                true,
+                Decision::Process(Kind::Strata),
+            ),
+            (
+                Some("strata"),
+                None,
+                false,
+                false,
+                Decision::Process(Kind::Strata),
+            ),
+            // D888: and so is a Basalt one, a choice of its own.
+            (
+                Some("basalt"),
+                Some("ollama"),
+                true,
+                true,
+                Decision::Process(Kind::Basalt),
+            ),
+            (
+                Some("basalt"),
+                None,
+                false,
+                false,
+                Decision::Process(Kind::Basalt),
+            ),
         ] {
             assert_eq!(
                 decide(serves, provider, chosen, whole),
@@ -2234,53 +2291,78 @@ mod tests {
         }
     }
 
-    /// D881: a Strata engine is decided without reading the chosen model's
-    /// file, and built from an absolute run configuration — not started —
-    /// or refused in words when the row names none.
+    /// D881, D888: a Strata or a Basalt engine is decided without reading the
+    /// chosen model's file, and built from an absolute run configuration of
+    /// its own — not started — or refused in words: when its row names none,
+    /// and when the file starts the other engine.
     #[test]
-    fn a_strata_engine_is_built_from_its_row_or_refused_in_words() {
-        let decided = decide_reading(Some("strata"), Some("ollama"), true, || {
-            panic!("a model file was read for a Strata engine")
-        });
-        assert_eq!(decided, Decision::Strata);
-
-        for row in [
-            None,
-            Some(String::new()),
-            Some("configs/qwen4.run.json".to_owned()),
-        ] {
-            let refused = strata_engine(row.clone()).err().expect("refused");
-            assert_eq!(refused, t(Message::CliRewriteStrataNotSetUp), "{row:?}");
-        }
-        // Named after the model the file names, as the application names it;
-        // the file's name when it names none or is not there.
-        let dir = std::env::temp_dir().join(format!("wipemark-cli-strata-{}", std::process::id()));
+    fn an_engine_process_is_built_from_its_row_or_refused_in_words() {
+        let dir = std::env::temp_dir().join(format!("wipemark-cli-process-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("scratch");
-        let named = dir.join("qwen4.run.json");
-        std::fs::write(
-            &named,
+        let file = |name: &str, text: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, text).expect("a run configuration");
+            path.to_string_lossy().into_owned()
+        };
+        let strata = file(
+            "strata.run.json",
             r#"{"exe": "strata", "model_name": "Qwen4-35B-A3B"}"#,
-        )
-        .expect("a run configuration");
-        let (engine, executor) =
-            strata_engine(Some(named.to_string_lossy().into_owned())).expect("built");
-        assert_eq!(engine.info().model_id, "strata:Qwen4-35B-A3B");
-        assert!(engine.info().local);
-        assert_eq!(executor, Executor::LocalGpu);
-        // D887: a Basalt engine, told by its model file, is named as one.
-        let basalt = dir.join("basalt.run.json");
-        std::fs::write(
-            &basalt,
+        );
+        let basalt = file(
+            "basalt.run.json",
             r#"{"exe": "basalt", "args": ["--model", "/m/q.basalt"], "model_name": "Qwen4-35B-A3B"}"#,
-        )
-        .expect("a run configuration");
-        let (engine, _) =
-            strata_engine(Some(basalt.to_string_lossy().into_owned())).expect("built");
-        assert_eq!(engine.info().model_id, "basalt:Qwen4-35B-A3B");
-        let absent = dir.join("absent.run.json");
-        let (engine, _) =
-            strata_engine(Some(absent.to_string_lossy().into_owned())).expect("built");
-        assert_eq!(engine.info().model_id, "strata:absent");
+        );
+        let absent = dir.join("absent.run.json").to_string_lossy().into_owned();
+
+        for (id, kind, other, own, others) in [
+            ("strata", Kind::Strata, Kind::Basalt, &strata, &basalt),
+            ("basalt", Kind::Basalt, Kind::Strata, &basalt, &strata),
+        ] {
+            let decided = decide_reading(Some(id), Some("ollama"), true, || {
+                panic!("a model file was read for an engine process")
+            });
+            assert_eq!(decided, Decision::Process(kind));
+
+            for row in [
+                None,
+                Some(String::new()),
+                Some("configs/qwen4.run.json".to_owned()),
+            ] {
+                let refused = process_engine(kind, row.clone()).err().expect("refused");
+                assert_eq!(
+                    refused,
+                    t_args(
+                        Message::CliRewriteProcessNotSetUp,
+                        &args!("engine" => kind.title())
+                    ),
+                    "{row:?}"
+                );
+            }
+            let refused = process_engine(kind, Some(others.clone()))
+                .err()
+                .expect("refused");
+            assert_eq!(
+                refused,
+                t_args(
+                    Message::CliRewriteProcessMismatch,
+                    &args!(
+                        "engine" => kind.title(),
+                        "starts" => other.title(),
+                        "config" => others.clone(),
+                    )
+                )
+            );
+
+            // Named after the engine and the model the file names, as the
+            // application names it; the file's name when it is not there,
+            // which is the engine's to refuse when it starts.
+            for (row, named) in [(own, "Qwen4-35B-A3B"), (&absent, "absent")] {
+                let (engine, executor) = process_engine(kind, Some(row.clone())).expect("built");
+                assert_eq!(engine.info().model_id, format!("{id}:{named}"));
+                assert!(engine.info().local);
+                assert_eq!(executor, Executor::LocalGpu);
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

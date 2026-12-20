@@ -78,6 +78,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use wipemark_core::Vendor;
+use wipemark_engine::strata::Kind;
 use wipemark_engine::{
     ChatRefusal, ChatSupport, EngineError, EngineInfo, HttpConfig, HttpEngine, HttpProvider,
     Reasoning, RewriteEngine, StrataConfig, StrataEngine, Unavailable,
@@ -136,6 +137,9 @@ pub enum Serves {
     /// it and leave it, and nobody is offered an engine they cannot set up
     /// in the window.
     Strata,
+    /// A Basalt engine, the same way, by the `engine.basalt.config` row
+    /// (D888).
+    Basalt,
 }
 
 impl Serves {
@@ -148,14 +152,15 @@ impl Serves {
         Self::EndpointFirst,
     ];
 
-    /// Every stored value this build reads: [`Serves::ALL`] and the one
-    /// set up by its configuration (D878).
-    pub const KNOWN: [Serves; 5] = [
+    /// Every stored value this build reads: [`Serves::ALL`] and the two
+    /// set up by their configurations (D878, D888).
+    pub const KNOWN: [Serves; 6] = [
         Self::MachineOnly,
         Self::EndpointOnly,
         Self::MachineFirst,
         Self::EndpointFirst,
         Self::Strata,
+        Self::Basalt,
     ];
 
     /// The stored value. A format: never translated, and never derived
@@ -166,7 +171,8 @@ impl Serves {
             Self::EndpointOnly => "endpoint",
             Self::MachineFirst => "machine-first",
             Self::EndpointFirst => "endpoint-first",
-            Self::Strata => "strata",
+            Self::Strata => Kind::Strata.id(),
+            Self::Basalt => Kind::Basalt.id(),
         }
     }
 
@@ -186,7 +192,21 @@ impl Serves {
             Self::MachineFirst => Message::SettingsEngineServesMachineFirst,
             Self::EndpointFirst => Message::SettingsEngineServesEndpointFirst,
             Self::Strata => Message::SettingsEngineServesStrata,
+            Self::Basalt => Message::SettingsEngineServesBasalt,
         })
+    }
+
+    /// The engine process this choice is, when it is one: started from its
+    /// own run configuration, and exclusive as [`MachineOnly`](Self::MachineOnly)
+    /// is.
+    pub fn process(self) -> Option<Kind> {
+        match self {
+            Self::Strata => Some(Kind::Strata),
+            Self::Basalt => Some(Kind::Basalt),
+            Self::MachineOnly | Self::EndpointOnly | Self::MachineFirst | Self::EndpointFirst => {
+                None
+            }
+        }
     }
 
     /// Whether this machine is asked first.
@@ -206,11 +226,12 @@ impl Serves {
 }
 
 /// The rows of the "who rewrites" selector, when `current` is stored: the
-/// four of [`Serves::ALL`], and Strata while it is the one stored (D878).
+/// four of [`Serves::ALL`], and Strata or Basalt while it is the one stored
+/// (D878, D888).
 pub fn serves_choices(current: Serves) -> Vec<Choice<Serves>> {
     Serves::ALL
         .into_iter()
-        .chain((current == Serves::Strata).then_some(Serves::Strata))
+        .chain(current.process().map(|_| current))
         .map(|choice| Choice::new(choice, choice.label(), choice.id()))
         .collect()
 }
@@ -301,7 +322,10 @@ pub struct Roster<'a> {
     /// The `engine.strata.config` row and the model its run configuration
     /// names, when a configuration is named (D878). Read only under
     /// [`Serves::Strata`].
-    pub strata: Option<&'a Strata>,
+    pub strata: Option<&'a EngineProcess>,
+    /// The `engine.basalt.config` row, the same way, read only under
+    /// [`Serves::Basalt`] (D888).
+    pub basalt: Option<&'a EngineProcess>,
 }
 
 /// The saved profile a set of settings came from.
@@ -429,22 +453,25 @@ pub struct Remote {
     pub on_this_machine: bool,
 }
 
-/// A Strata engine on this machine, or a Basalt one, which speaks the same
-/// protocol (D878, D887): the run configuration it is started from, which is
-/// all this module knows of it — the program, its model and its arguments
-/// are the file's, read when the engine starts.
+/// An engine process on this machine, Strata's or Basalt's (D878, D888): the
+/// run configuration it is started from, which is all this module knows of
+/// it — the program, its model and its arguments are the file's, read when
+/// the engine starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Strata {
+pub struct EngineProcess {
+    /// The engine whose row names the configuration.
+    pub kind: Kind,
     pub config: PathBuf,
-    /// Which of the two the configuration starts, read with the rows at
-    /// launch; Strata when it did not read.
-    pub kind: wipemark_engine::strata::Kind,
+    /// The engine the configuration starts, read with the rows at launch;
+    /// `None` when it did not read (unknown). Another than `kind` is
+    /// [`Vacancy::ProcessMismatch`].
+    pub starts: Option<Kind>,
     /// The configuration's `model_name`, read with the rows at launch;
     /// `None` when it names none or did not read (unknown).
     pub model_name: Option<String>,
 }
 
-impl Strata {
+impl EngineProcess {
     /// What a report names (D878, D887).
     pub fn model_id(&self) -> String {
         wipemark_engine::strata::model_id_of(&self.config, self.kind, self.model_name.as_deref())
@@ -456,8 +483,8 @@ impl Strata {
 pub enum Performer {
     Machine(Local),
     Endpoint(Remote),
-    /// A Strata engine process on this machine (D878).
-    Strata(Strata),
+    /// A Strata or a Basalt engine process on this machine (D878, D888).
+    Process(EngineProcess),
 }
 
 impl Performer {
@@ -482,9 +509,9 @@ impl Performer {
                 ctx_len: None,
                 draft: None,
             },
-            Performer::Strata(strata) => EngineInfo {
+            Performer::Process(process) => EngineInfo {
                 vendor: Vendor::OpenLlm,
-                model_id: strata.model_id(),
+                model_id: process.model_id(),
                 local: true,
                 // The engine says its window once it has started; a
                 // report's identity is made before that. Unknown.
@@ -501,7 +528,7 @@ impl Performer {
     /// gets there.
     pub fn stays_on_this_machine(&self) -> bool {
         match self {
-            Performer::Machine(_) | Performer::Strata(_) => true,
+            Performer::Machine(_) | Performer::Process(_) => true,
             Performer::Endpoint(remote) => remote.on_this_machine,
         }
     }
@@ -516,7 +543,7 @@ impl Performer {
             Performer::Endpoint(remote) if !self.stays_on_this_machine() => {
                 wipemark_queue::Whereto::Away(remote.origin.clone())
             }
-            Performer::Machine(_) | Performer::Endpoint(_) | Performer::Strata(_) => {
+            Performer::Machine(_) | Performer::Endpoint(_) | Performer::Process(_) => {
                 wipemark_queue::Whereto::Here
             }
         }
@@ -569,10 +596,18 @@ pub enum Vacancy {
     /// that is not "no engine configured" on the status bar, and it passes
     /// by itself.
     Starting,
-    /// A Strata engine is chosen ([`Serves::Strata`]) and no run
-    /// configuration is named: the `engine.strata.config` row is empty
-    /// (D878).
-    StrataNotSetUp,
+    /// A Strata or a Basalt engine is chosen and no run configuration is
+    /// named for it: its row, `engine.strata.config` or
+    /// `engine.basalt.config`, is empty (D878, D888).
+    ProcessNotSetUp(Kind),
+    /// One of the two is chosen and its row names a run configuration that
+    /// starts the other (D888): said before anything starts, and never
+    /// answered by the engine the file happens to name.
+    ProcessMismatch {
+        chosen: Kind,
+        starts: Kind,
+        config: PathBuf,
+    },
 }
 
 /// The answer.
@@ -664,12 +699,23 @@ pub fn on_duty(roster: &Roster, role: Role, pick: Pick) -> Duty {
     };
 
     let serves = roster.serves;
-    // Exclusive, as `MachineOnly` is: a Strata engine that cannot start is
-    // a refusal, never another engine (D878).
-    if serves == Serves::Strata {
-        return match roster.strata {
-            Some(strata) => Duty::assigned(Performer::Strata(strata.clone())),
-            None => Duty::Vacant(Vacancy::StrataNotSetUp),
+    // Exclusive, as `MachineOnly` is: a Strata or a Basalt engine that
+    // cannot start is a refusal, never another engine (D878, D888).
+    if let Some(kind) = serves.process() {
+        let named = match kind {
+            Kind::Strata => roster.strata,
+            Kind::Basalt => roster.basalt,
+        };
+        return match named {
+            Some(process) => match process.starts.filter(|starts| *starts != kind) {
+                Some(starts) => Duty::Vacant(Vacancy::ProcessMismatch {
+                    chosen: kind,
+                    starts,
+                    config: process.config.clone(),
+                }),
+                None => Duty::assigned(Performer::Process(process.clone())),
+            },
+            None => Duty::Vacant(Vacancy::ProcessNotSetUp(kind)),
         };
     }
     let machine = || this_machine(roster, role);
@@ -1051,9 +1097,10 @@ pub fn engine_for(
         // starts its process at the first warmup or request, which is
         // the engine host's decision, as a local model's load is (D878).
         // Named from what the rows read at launch: nothing here reads a file.
-        Performer::Strata(strata) => Ok(Arc::new(StrataEngine::new(StrataConfig::new(
-            strata.model_id(),
-            strata.config.clone(),
+        Performer::Process(process) => Ok(Arc::new(StrataEngine::new(StrataConfig::new(
+            process.kind,
+            process.model_id(),
+            process.config.clone(),
         )))),
         Performer::Endpoint(remote) => {
             let provider = match remote.provider {
@@ -1129,8 +1176,6 @@ fn machine_engine(
 
 #[cfg(test)]
 mod tests {
-    use wipemark_engine::strata::Kind;
-
     use super::*;
     use crate::engine::BaseUrl;
     use crate::models;
@@ -1298,7 +1343,8 @@ mod tests {
         serves: Serves,
         speculative: bool,
         looked: bool,
-        strata: Option<Strata>,
+        strata: Option<EngineProcess>,
+        basalt: Option<EngineProcess>,
     }
 
     impl Bench {
@@ -1320,6 +1366,7 @@ mod tests {
                 speculative: true,
                 looked: true,
                 strata: None,
+                basalt: None,
             }
         }
 
@@ -1436,6 +1483,7 @@ mod tests {
                 speculative: self.speculative,
                 looked: self.looked,
                 strata: self.strata.as_ref(),
+                basalt: self.basalt.as_ref(),
             }
         }
     }
@@ -1603,98 +1651,150 @@ mod tests {
         );
     }
 
-    /// D878: Strata is chosen and named — it is on duty, on this machine,
-    /// whatever else is set up; the endpoint and the model on this machine
-    /// below are never asked.
-    #[test]
-    fn a_strata_engine_serves_when_it_is_chosen_and_nothing_else_does() {
-        let mut bench = Bench::new()
-            .asking(Serves::Strata)
-            .with_a_local_rewriter()
-            .with_engine(Provider::OpenAiCompatible, "https://api.openai.com");
-        bench
-            .keys
-            .insert("https://api.openai.com".to_owned(), KeyState::Stored);
-        let named = Strata {
-            config: PathBuf::from("/configs/qwen4.run.json"),
-            kind: Kind::Strata,
+    /// The run configuration named for `kind`, which starts `starts`.
+    fn process(kind: Kind, starts: Option<Kind>) -> EngineProcess {
+        EngineProcess {
+            kind,
+            config: PathBuf::from(format!("/configs/{}.run.json", kind.id())),
+            starts,
             model_name: Some("Qwen4-35B-A3B".to_owned()),
-        };
-        bench.strata = Some(named.clone());
+        }
+    }
 
-        let duty = on_duty(&bench.roster(), Role::Rewrite, Pick::Live);
-        assert_eq!(duty, Duty::assigned(Performer::Strata(named.clone())));
-        let performer = duty.performer().expect("assigned");
-        assert!(performer.stays_on_this_machine());
-        assert_eq!(performer.whereto(), wipemark_queue::Whereto::Here);
-        let info = performer.info();
-        // Named by the model it serves, as an endpoint is; the file's name
-        // when the configuration names no model.
-        assert_eq!(info.model_id, "strata:Qwen4-35B-A3B");
-        assert!(info.local);
-        assert_eq!(info.ctx_len, None, "unknown until the engine says");
-        let unnamed = Performer::Strata(Strata {
-            model_name: None,
-            ..named.clone()
-        });
-        assert_eq!(unnamed.info().model_id, "strata:qwen4");
-        // D887: a Basalt engine is served the same way and says its name.
-        let basalt = Performer::Strata(Strata {
-            kind: Kind::Basalt,
-            ..named.clone()
-        });
-        assert_eq!(basalt.info().model_id, "basalt:Qwen4-35B-A3B");
+    /// D878, D888: a Strata or a Basalt engine serves when it is the one
+    /// chosen, from its own row, and nothing else does.
+    #[test]
+    fn an_engine_process_serves_when_it_is_chosen_and_nothing_else_does() {
+        for (serves, kind, model_id, by_file) in [
+            (
+                Serves::Strata,
+                Kind::Strata,
+                "strata:Qwen4-35B-A3B",
+                "strata:strata",
+            ),
+            (
+                Serves::Basalt,
+                Kind::Basalt,
+                "basalt:Qwen4-35B-A3B",
+                "basalt:basalt",
+            ),
+        ] {
+            let mut bench = Bench::new()
+                .asking(serves)
+                .with_a_local_rewriter()
+                .with_engine(Provider::OpenAiCompatible, "https://api.openai.com");
+            bench
+                .keys
+                .insert("https://api.openai.com".to_owned(), KeyState::Stored);
+            // Both are set up; the one chosen answers.
+            bench.strata = Some(process(Kind::Strata, Some(Kind::Strata)));
+            bench.basalt = Some(process(Kind::Basalt, Some(Kind::Basalt)));
+            let named = process(kind, Some(kind));
 
-        // Not named: a refusal that says so — never the model on this
-        // machine, never the endpoint.
-        bench.strata = None;
+            let duty = on_duty(&bench.roster(), Role::Rewrite, Pick::Live);
+            assert_eq!(duty, Duty::assigned(Performer::Process(named.clone())));
+            let performer = duty.performer().expect("assigned");
+            assert!(performer.stays_on_this_machine());
+            assert_eq!(performer.whereto(), wipemark_queue::Whereto::Here);
+            let info = performer.info();
+            // Named by the engine and the model it serves, as an endpoint
+            // is; the file's name when the configuration names no model.
+            assert_eq!(info.model_id, model_id);
+            assert!(info.local);
+            assert_eq!(info.ctx_len, None, "unknown until the engine says");
+            let unnamed = Performer::Process(EngineProcess {
+                model_name: None,
+                ..named.clone()
+            });
+            assert_eq!(unnamed.info().model_id, by_file);
+
+            // A file that did not read says nothing of which engine it
+            // starts: unknown is no mismatch, and the engine says why.
+            let row = match kind {
+                Kind::Strata => &mut bench.strata,
+                Kind::Basalt => &mut bench.basalt,
+            };
+            *row = Some(process(kind, None));
+            assert_eq!(
+                on_duty(&bench.roster(), Role::Rewrite, Pick::Live),
+                Duty::assigned(Performer::Process(process(kind, None)))
+            );
+
+            // Not named: a refusal that says so — never the other engine,
+            // never the model on this machine, never the endpoint.
+            match kind {
+                Kind::Strata => bench.strata = None,
+                Kind::Basalt => bench.basalt = None,
+            }
+            assert_eq!(
+                on_duty(&bench.roster(), Role::Rewrite, Pick::Live),
+                Duty::Vacant(Vacancy::ProcessNotSetUp(kind))
+            );
+
+            // And the rows are read only under their own choice: with
+            // another one stored, they change nothing.
+            let machine = bench.asking(Serves::MachineOnly);
+            assert!(matches!(
+                on_duty(&machine.roster(), Role::Rewrite, Pick::Live).performer(),
+                Some(Performer::Machine(_))
+            ));
+        }
+    }
+
+    /// D888: a row that names the other engine's configuration is refused
+    /// before anything starts, and the engine it names does not answer.
+    #[test]
+    fn a_configuration_of_the_other_engine_is_a_mismatch() {
+        let mut bench = Bench::new().asking(Serves::Strata).with_a_local_rewriter();
+        bench.strata = Some(process(Kind::Strata, Some(Kind::Basalt)));
+        bench.basalt = Some(process(Kind::Basalt, Some(Kind::Strata)));
         assert_eq!(
             on_duty(&bench.roster(), Role::Rewrite, Pick::Live),
-            Duty::Vacant(Vacancy::StrataNotSetUp)
+            Duty::Vacant(Vacancy::ProcessMismatch {
+                chosen: Kind::Strata,
+                starts: Kind::Basalt,
+                config: PathBuf::from("/configs/strata.run.json"),
+            })
         );
-
-        // And the row is read only under Strata: named, with another
-        // choice stored, it changes nothing.
-        bench.strata = Some(named);
-        let machine = bench.asking(Serves::MachineOnly);
-        assert!(matches!(
-            on_duty(&machine.roster(), Role::Rewrite, Pick::Live).performer(),
-            Some(Performer::Machine(_))
-        ));
+        let bench = bench.asking(Serves::Basalt);
+        assert_eq!(
+            on_duty(&bench.roster(), Role::Rewrite, Pick::Live),
+            Duty::Vacant(Vacancy::ProcessMismatch {
+                chosen: Kind::Basalt,
+                starts: Kind::Strata,
+                config: PathBuf::from("/configs/basalt.run.json"),
+            })
+        );
     }
 
-    /// D878: the stored value reads back, and the selector offers Strata
-    /// only while it is the one stored.
+    /// D878, D888: the stored value reads back, and the selector offers
+    /// Strata or Basalt only while it is the one stored.
     #[test]
-    fn strata_is_offered_only_while_it_is_the_stored_choice() {
-        assert_eq!(Serves::parse("strata"), Some(Serves::Strata));
-        assert_eq!(Serves::Strata.id(), "strata");
-        for serves in Serves::ALL {
-            assert!(
-                !serves_choices(serves)
-                    .iter()
-                    .any(|choice| *choice.item() == Serves::Strata),
-                "offered under {serves:?}"
-            );
+    fn an_engine_process_is_offered_only_while_it_is_the_stored_choice() {
+        let processes = [(Serves::Strata, "strata"), (Serves::Basalt, "basalt")];
+        for (serves, id) in processes {
+            assert_eq!(Serves::parse(id), Some(serves));
+            assert_eq!(serves.id(), id);
+            let stored = serves_choices(serves);
+            assert_eq!(stored.len(), 5, "the four and the one stored");
+            assert!(stored.iter().any(|choice| *choice.item() == serves));
+            assert!(Serves::ALL.iter().all(|four| *four != serves));
         }
-        let stored = serves_choices(Serves::Strata);
-        assert_eq!(stored.len(), 5);
-        assert!(stored.iter().any(|choice| *choice.item() == Serves::Strata));
+        for serves in Serves::ALL {
+            assert_eq!(serves.process(), None);
+            assert_eq!(serves_choices(serves).len(), 4, "offered under {serves:?}");
+        }
     }
 
-    /// D878: the engine handed out for a Strata performer is a Strata
-    /// engine, built and not started — never a fake, never a local model.
+    /// D878: the engine handed out for an engine process is that engine,
+    /// built and not started — never a fake, never a local model.
     #[test]
-    fn engine_for_hands_a_strata_performer_a_strata_engine_that_starts_nothing() {
+    fn engine_for_hands_an_engine_process_its_engine_and_starts_nothing() {
         for (kind, named) in [
             (Kind::Strata, "strata:Qwen4-35B-A3B"),
             (Kind::Basalt, "basalt:Qwen4-35B-A3B"),
         ] {
-            let performer = Performer::Strata(Strata {
-                config: PathBuf::from("/nonexistent/qwen4.run.json"),
-                kind,
-                model_name: Some("Qwen4-35B-A3B".to_owned()),
-            });
+            let performer = Performer::Process(process(kind, None));
             let engine = engine_for(&performer, &LocalOptions::default(), None).expect("built");
             let info = engine.info();
             // The engine's identity is the duty's: one name for one engine.

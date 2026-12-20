@@ -120,20 +120,20 @@ const POLL: Duration = Duration::from_millis(20);
 /// of a start that failed.
 const TAIL_LINES: usize = 8;
 
-/// Which engine a run configuration starts (D887). Both speak one line
-/// protocol; they differ in the model they read and in what they are called.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Which of the two engines (D887, D888). Both speak one line protocol and
+/// are run by the same code; each is chosen and set up on its own, and they
+/// differ in the model they read and in what they are called.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// Strata, over a pack and its GGUF files — and whatever does not say
-    /// it is another.
-    #[default]
+    /// Strata, over a pack and its GGUF files.
     Strata,
     /// Basalt, over a `.basalt` model file.
     Basalt,
 }
 
 impl Kind {
-    /// What a report's model id begins with.
+    /// What a report's model id begins with, and the stored value that
+    /// chooses it.
     pub fn id(self) -> &'static str {
         match self {
             Kind::Strata => "strata",
@@ -141,7 +141,7 @@ impl Kind {
         }
     }
 
-    /// Its name, for a log line and a refusal's detail.
+    /// Its name: a product's, so one in every language.
     pub fn title(self) -> &'static str {
         match self {
             Kind::Strata => "Strata",
@@ -153,7 +153,9 @@ impl Kind {
 /// What a run configuration says it serves, read before anything starts.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Served {
-    pub kind: Kind,
+    /// The engine it starts, told by its model; `None` when the file does
+    /// not read — unknown, not a mismatch.
+    pub kind: Option<Kind>,
     /// Its `model_name`, trimmed and not empty; `None` is unknown.
     pub model_name: Option<String>,
 }
@@ -161,6 +163,9 @@ pub struct Served {
 /// What a [`StrataEngine`] starts, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StrataConfig {
+    /// The engine asked for. A run configuration that starts the other one
+    /// is refused before anything starts (D888).
+    pub kind: Kind,
     /// What a report names: [`EngineInfo::model_id`].
     pub model_id: String,
     /// The run configuration, read when the engine starts — not before, so
@@ -174,27 +179,21 @@ pub struct StrataConfig {
 }
 
 impl StrataConfig {
-    /// The engine started from `run_config`, named `model_id`, given
-    /// [`QUIT_WAIT`] to exit.
-    pub fn new(model_id: impl Into<String>, run_config: impl Into<PathBuf>) -> StrataConfig {
+    /// The engine of `kind` started from `run_config`, named `model_id`
+    /// ([`model_id_of`] over what [`served_by`] read), given [`QUIT_WAIT`]
+    /// to exit.
+    pub fn new(
+        kind: Kind,
+        model_id: impl Into<String>,
+        run_config: impl Into<PathBuf>,
+    ) -> StrataConfig {
         StrataConfig {
+            kind,
             model_id: model_id.into(),
             run_config: run_config.into(),
             quit_wait: QUIT_WAIT,
             stop_wait: STOP_WAIT,
         }
-    }
-
-    /// The engine started from `run_config`, named after the model it
-    /// serves ([`model_id_of`] over [`served_by`]). Reads the file — a
-    /// few hundred bytes — on the caller's thread: for the command line,
-    /// which can afford it; the application reads the name with its rows at
-    /// launch and builds with [`StrataConfig::new`].
-    pub fn of(run_config: impl Into<PathBuf>) -> StrataConfig {
-        let run_config = run_config.into();
-        let served = served_by(&run_config);
-        let model_id = model_id_of(&run_config, served.kind, served.model_name.as_deref());
-        StrataConfig::new(model_id, run_config)
     }
 }
 
@@ -218,13 +217,18 @@ pub fn model_id_of(run_config: &Path, kind: Kind, model_name: Option<&str>) -> S
 }
 
 /// The engine the run configuration starts and its `model_name`, as far as
-/// the file reads. One that does not is a Strata engine's of an unknown
-/// model: its faults are the engine's to say when it starts.
+/// the file reads. Of one that does not, nothing is known: its faults are the
+/// engine's to say when it starts. Reads a few hundred bytes on the caller's
+/// thread: the application calls it with its rows at launch, the command
+/// line when it builds the engine.
 pub fn served_by(run_config: &Path) -> Served {
-    let value = std::fs::read_to_string(run_config)
+    let Some(value) = std::fs::read_to_string(run_config)
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .unwrap_or_default();
+        .filter(serde_json::Value::is_object)
+    else {
+        return Served::default();
+    };
     let text = |name: &str| value.get(name).and_then(serde_json::Value::as_str);
     let args: Vec<&str> = value
         .get("args")
@@ -232,7 +236,7 @@ pub fn served_by(run_config: &Path) -> Served {
         .map(|args| args.iter().map(|a| a.as_str().unwrap_or("")).collect())
         .unwrap_or_default();
     Served {
-        kind: kind_of(&args, text("tokenizer")),
+        kind: Some(kind_of(&args, text("tokenizer"))),
         model_name: text("model_name")
             .map(str::trim)
             .filter(|name| !name.is_empty())
@@ -837,6 +841,12 @@ impl Worker {
     fn start(&self) -> Result<Running, EngineError> {
         let run = RunConfig::read(&self.config.run_config)?;
         let title = run.kind.title();
+        if run.kind != self.config.kind {
+            return Err(load_failed(format!(
+                "a {} engine is asked for, and the run configuration starts a {title} one",
+                self.config.kind.title()
+            )));
+        }
         let (tokenizer, family) = read_tokenizer(&run.tokenizer)?;
         // Every marker the family writes is a token of this vocabulary, or
         // the model is refused here rather than at its first request.
@@ -1447,19 +1457,25 @@ mod tests {
             r#"{"exe": "s", "model_name": " Qwen4-35B-A3B "}"#,
         ));
         assert_eq!(named.model_name.as_deref(), Some("Qwen4-35B-A3B"));
-        assert_eq!(named.kind, Kind::Strata);
+        assert_eq!(named.kind, Some(Kind::Strata));
         let basalt = served_by(&write(
             "basalt.json",
             r#"{"exe": "s", "args": ["--gpu", 0, "--model", "/m/a.basalt"], "model_name": "q"}"#,
         ));
         assert_eq!(basalt.model_name.as_deref(), Some("q"));
-        assert_eq!(basalt.kind, Kind::Basalt);
+        assert_eq!(basalt.kind, Some(Kind::Basalt));
         for (file, text) in [
             ("b.json", r#"{"exe": "s"}"#),
             ("c.json", r#"{"exe": "s", "model_name": "  "}"#),
             ("d.json", r#"{"exe": "s", "model_name": 4}"#),
-            ("e.json", "{"),
         ] {
+            let served = served_by(&write(file, text));
+            assert_eq!(served.model_name, None, "{text}");
+            assert_eq!(served.kind, Some(Kind::Strata), "{text}");
+        }
+        // Of a file that does not read, or is not there, nothing is known —
+        // not the engine either (D888).
+        for (file, text) in [("e.json", "{"), ("f.json", "[]")] {
             assert_eq!(served_by(&write(file, text)), Served::default(), "{text}");
         }
         assert_eq!(served_by(&dir.join("absent.json")), Served::default());

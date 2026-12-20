@@ -39,6 +39,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
+use wipemark_engine::strata::Kind;
 use wipemark_i18n::LanguagePreference;
 use wipemark_models::manifest::{Manifest, Role};
 use wipemark_models::user::{self, UserModel};
@@ -50,7 +51,7 @@ use wipemark_store::Store;
 
 use crate::compare::{Comparison, Gutters};
 use crate::diff::Grain;
-use crate::duty::{Serves, Strata};
+use crate::duty::{EngineProcess, Serves};
 use crate::engine::{self, BaseUrl, EngineSettings, Provider, ReasoningEffort};
 use crate::engine_host::{Keeping, LocalPolicy, IDLE_MINUTES};
 use crate::hotkey::{Action, Hotkey};
@@ -144,6 +145,10 @@ pub const ENGINE_SERVES_KEY: &str = "engine.serves";
 /// Strata's launcher writes (D878). Not part of a profile, for the same
 /// reason as `engine.serves`: it is not an endpoint.
 pub const ENGINE_STRATA_CONFIG_KEY: &str = "engine.strata.config";
+
+/// The same for a Basalt engine, when [`ENGINE_SERVES_KEY`] is `"basalt"`
+/// (D888). A row of its own, so both can be set up and one chosen.
+pub const ENGINE_BASALT_CONFIG_KEY: &str = "engine.basalt.config";
 
 pub const ENGINE_PROVIDER_KEY: &str = "engine.provider";
 
@@ -542,7 +547,7 @@ pub fn model_key(role: Role) -> &'static str {
 /// below name their own key — and `-D warnings` fails a bin target on
 /// dead code. Same idiom as `TrayCommand::ALL`.
 #[cfg(test)]
-pub const PERSISTED: [&str; 44] = [
+pub const PERSISTED: [&str; 45] = [
     THEME_KEY,
     LANGUAGE_KEY,
     WINDOW_SCREEN_KEY,
@@ -568,6 +573,8 @@ pub const PERSISTED: [&str; 44] = [
     ENGINE_SERVES_KEY,
     // D878
     ENGINE_STRATA_CONFIG_KEY,
+    // D888
+    ENGINE_BASALT_CONFIG_KEY,
     ENGINE_PROVIDER_KEY,
     ENGINE_BASE_URL_KEY,
     ENGINE_MODEL_KEY,
@@ -630,7 +637,9 @@ pub struct Stored {
     pub serves: Serves,
     /// The Strata run configuration and the model it names, when the row
     /// names one (D878).
-    pub strata: Option<Strata>,
+    pub strata: Option<EngineProcess>,
+    /// The same for Basalt (D888).
+    pub basalt: Option<EngineProcess>,
     /// How long the local model is kept, and whether it is locked in RAM.
     pub local: LocalPolicy,
     /// The system-wide shortcuts, per action. Absent for an action
@@ -695,7 +704,8 @@ pub fn read_all(store: &Store) -> Stored {
         models_dir: read_models_dir(store),
         added: read_user_models(store),
         serves: read_engine_serves(store),
-        strata: read_engine_strata(store),
+        strata: read_engine_process(store, Kind::Strata),
+        basalt: read_engine_process(store, Kind::Basalt),
         local: read_local(store),
         hotkeys: read_hotkeys(store),
         onto: read_window_screen(store),
@@ -1634,39 +1644,44 @@ pub fn read_engine_serves(store: &Store) -> Serves {
             tracing::warn!(
                 value,
                 "unknown {ENGINE_SERVES_KEY}, expected machine, endpoint, machine-first, \
-                 endpoint-first or strata"
+                 endpoint-first, strata or basalt"
             );
             Serves::default()
         }),
     }
 }
 
-/// The Strata run configuration the row names, with the engine it starts
-/// (Strata or Basalt, D887) and the model the file names in its
-/// `model_name`, or `None` — the row empty, absent, not text or not
-/// an absolute path (warned about and left in the row, as
-/// [`read_models_dir`] reads its folder). Read with the rows at launch, so
-/// the duty names the engine without reading a file (D878). A file that is
-/// not there or does not read names no model (unknown); whether it can be
-/// started is the engine's to say when it starts, not this read's.
-pub fn read_engine_strata(store: &Store) -> Option<Strata> {
-    let raw = read_string(store, ENGINE_STRATA_CONFIG_KEY)?;
+/// The run configuration the row of `kind` names, with the engine it starts
+/// and the model the file names in its `model_name`, or `None` — the row
+/// empty, absent, not text or not an absolute path (warned about and left in
+/// the row, as [`read_models_dir`] reads its folder). Read with the rows at
+/// launch, so the duty names the engine without reading a file (D878, D888).
+/// Of a file that is not there or does not read neither is known; whether it
+/// can be started is the engine's to say when it starts, not this read's.
+pub fn read_engine_process(store: &Store, kind: Kind) -> Option<EngineProcess> {
+    let key = match kind {
+        Kind::Strata => ENGINE_STRATA_CONFIG_KEY,
+        Kind::Basalt => ENGINE_BASALT_CONFIG_KEY,
+    };
+    let raw = read_string(store, key)?;
     if raw.trim().is_empty() {
         return None;
     }
     let path = PathBuf::from(raw);
     if !path.is_absolute() {
         tracing::warn!(
-            key = ENGINE_STRATA_CONFIG_KEY,
+            key,
             value = %path.display(),
-            "the Strata run configuration is not an absolute path; none is named"
+            "the {} run configuration is not an absolute path; none is named",
+            kind.title()
         );
         return None;
     }
     let served = wipemark_engine::strata::served_by(&path);
-    Some(Strata {
+    Some(EngineProcess {
+        kind,
         config: path,
-        kind: served.kind,
+        starts: served.kind,
         model_name: served.model_name,
     })
 }
@@ -2212,8 +2227,8 @@ mod tests {
 
     use super::{
         forget_profile, forget_setup, forget_user_model, open, profile_key, read_active_profile,
-        read_all, read_close_after_drop, read_comparison, read_engine, read_engine_serves,
-        read_engine_strata, read_hotkeys, read_language, read_local, read_mcp, read_model,
+        read_all, read_close_after_drop, read_comparison, read_engine, read_engine_process,
+        read_engine_serves, read_hotkeys, read_language, read_local, read_mcp, read_model,
         read_models_dir, read_profiles, read_retention, read_setup_done, read_theme,
         read_user_models, write_active_profile, write_back_identity, write_close_after_drop,
         write_compare_autosave, write_compare_follow, write_compare_grain, write_compare_gutters,
@@ -2225,8 +2240,8 @@ mod tests {
         write_mcp_enabled, write_mcp_port, write_model, write_models_dir, write_profile,
         write_results_destination, write_results_folder, write_setup_done, write_theme,
         write_user_model, COMPARE_AUTOSAVE_KEY, COMPARE_FOLLOW_KEY, COMPARE_GRAIN_KEY,
-        COMPARE_GUTTERS_KEY, COMPARE_SYNC_SCROLL_KEY, COMPARE_WRAP_KEY, ENGINE_BASE_URL_KEY,
-        ENGINE_LOCAL_IDLE_KEY, ENGINE_LOCAL_KEEP_KEY, ENGINE_LOCAL_MLOCK_KEY,
+        COMPARE_GUTTERS_KEY, COMPARE_SYNC_SCROLL_KEY, COMPARE_WRAP_KEY, ENGINE_BASALT_CONFIG_KEY,
+        ENGINE_BASE_URL_KEY, ENGINE_LOCAL_IDLE_KEY, ENGINE_LOCAL_KEEP_KEY, ENGINE_LOCAL_MLOCK_KEY,
         ENGINE_LOCAL_SPECULATIVE_KEY, ENGINE_PROFILES_PREFIX, ENGINE_PROVIDER_KEY,
         ENGINE_SERVES_KEY, ENGINE_STRATA_CONFIG_KEY, ENGINE_TEMPERATURE_KEY, HOTKEY_PANEL_KEY,
         HOTKEY_SHOW_KEY, KEEP_FOR_KEY, KEEP_ORIGINALS_KEY, LANGUAGE_KEY, MCP_BIND_KEY,
@@ -2235,7 +2250,7 @@ mod tests {
     };
     use crate::compare::{Comparison, Gutters};
     use crate::diff::Grain;
-    use crate::duty::{Serves, Strata};
+    use crate::duty::{EngineProcess, Serves};
     use crate::engine::{BaseUrl, EngineSettings, Provider, ReasoningEffort};
     use crate::engine_host::{Keeping, LocalPolicy};
     use crate::hotkey::{Action, Hotkey};
@@ -2637,78 +2652,94 @@ mod tests {
         }
     }
 
-    /// D878: `engine.serves = "strata"` reads back, and the run
-    /// configuration's row names an absolute path or nothing — a relative
-    /// one is warned about and left in the row. The model the file names is
-    /// read with it; a file that is not there names none.
+    /// D878, D888: `engine.serves` reads `"strata"` and `"basalt"` back, and
+    /// each has a run configuration's row of its own that names an absolute
+    /// path or nothing — a relative one is warned about and left in the row.
+    /// The model the file names and the engine it starts are read with it; of
+    /// a file that is not there neither is known.
     #[test]
-    fn the_strata_rows_read_back_and_a_relative_configuration_is_none() {
+    fn the_engine_process_rows_read_back_and_a_relative_configuration_is_none() {
         let store = store();
-        assert_eq!(read_engine_strata(&store), None);
-        store
-            .settings()
-            .set(ENGINE_SERVES_KEY, "strata")
-            .expect("seed");
-        assert_eq!(read_engine_serves(&store), Serves::Strata);
-        assert_eq!(read_all(&store).serves, Serves::Strata);
-
-        let config = absolute("/nonexistent/qwen4.run.json");
-        store
-            .settings()
-            .set(ENGINE_STRATA_CONFIG_KEY, config.to_str().expect("text"))
-            .expect("seed");
-        let unread = Strata {
-            config: config.clone(),
-            kind: Kind::Strata,
-            model_name: None,
-        };
-        assert_eq!(read_engine_strata(&store), Some(unread.clone()));
-        assert_eq!(read_all(&store).strata, Some(unread));
-
-        let dir = scratch("strata-config");
-        // The engine is told by the model it is given (D887).
-        for (kind, file, text) in [
+        let dir = scratch("engine-process-config");
+        let set = |key: &str, value: &str| store.settings().set(key, value).expect("seed");
+        // Told by the model it is given, whatever the row it is named in.
+        let files = [
             (
                 Kind::Strata,
-                "qwen4.run.json",
-                r#"{"exe": "strata", "tokenizer": "t", "model_name": "Qwen4-35B-A3B"}"#,
+                r#"{"exe": "s", "tokenizer": "t", "model_name": "Qwen4-35B-A3B"}"#,
             ),
             (
                 Kind::Basalt,
-                "basalt.run.json",
-                r#"{"exe": "basalt", "args": ["--model", "/m/q.basalt"], "model_name": "Qwen4-35B-A3B"}"#,
+                r#"{"exe": "b", "args": ["--model", "/m/q.basalt"], "model_name": "Qwen4-35B-A3B"}"#,
+            ),
+        ]
+        .map(|(starts, text)| {
+            let path = dir.join(format!("{}.run.json", starts.id()));
+            fs::write(&path, text).expect("a run configuration");
+            (starts, path)
+        });
+        let of = |stored: super::Stored, kind: Kind| match kind {
+            Kind::Strata => stored.strata,
+            Kind::Basalt => stored.basalt,
+        };
+
+        for (kind, other, key, serves) in [
+            (
+                Kind::Strata,
+                Kind::Basalt,
+                ENGINE_STRATA_CONFIG_KEY,
+                Serves::Strata,
+            ),
+            (
+                Kind::Basalt,
+                Kind::Strata,
+                ENGINE_BASALT_CONFIG_KEY,
+                Serves::Basalt,
             ),
         ] {
-            let named = dir.join(file);
-            fs::write(&named, text).expect("a run configuration");
-            store
-                .settings()
-                .set(ENGINE_STRATA_CONFIG_KEY, named.to_str().expect("text"))
-                .expect("seed");
-            assert_eq!(
-                read_engine_strata(&store),
-                Some(Strata {
-                    config: named,
-                    kind,
-                    model_name: Some("Qwen4-35B-A3B".to_owned()),
-                })
-            );
-        }
+            assert_eq!(read_engine_process(&store, kind), None);
+            set(ENGINE_SERVES_KEY, kind.id());
+            assert_eq!(read_engine_serves(&store), serves);
+            assert_eq!(read_all(&store).serves, serves);
 
-        for unusable in ["", "  ", "configs/qwen4.run.json"] {
-            store
-                .settings()
-                .set(ENGINE_STRATA_CONFIG_KEY, unusable)
-                .expect("seed");
-            assert_eq!(read_engine_strata(&store), None, "{unusable:?}");
-            assert_eq!(
-                store
-                    .settings()
-                    .get::<String>(ENGINE_STRATA_CONFIG_KEY)
-                    .expect("read"),
-                Some(unusable.to_owned()),
-                "left in the row"
-            );
+            let config = absolute("/nonexistent/qwen4.run.json");
+            set(key, config.to_str().expect("text"));
+            let unread = EngineProcess {
+                kind,
+                config,
+                starts: None,
+                model_name: None,
+            };
+            assert_eq!(read_engine_process(&store, kind), Some(unread.clone()));
+            assert_eq!(of(read_all(&store), kind), Some(unread));
+            assert_eq!(read_engine_process(&store, other), None, "its own row only");
+
+            for (starts, path) in &files {
+                set(key, path.to_str().expect("text"));
+                assert_eq!(
+                    read_engine_process(&store, kind),
+                    Some(EngineProcess {
+                        kind,
+                        config: path.clone(),
+                        starts: Some(*starts),
+                        model_name: Some("Qwen4-35B-A3B".to_owned()),
+                    })
+                );
+            }
+
+            for unusable in ["", "  ", "configs/qwen4.run.json"] {
+                set(key, unusable);
+                assert_eq!(read_engine_process(&store, kind), None, "{unusable:?}");
+                assert_eq!(
+                    store
+                        .settings()
+                        .get::<String>(key)
+                        .expect("read")
+                        .as_deref(),
+                    Some(unusable),
+                    "left in the row"
+                );
+            }
         }
     }
 

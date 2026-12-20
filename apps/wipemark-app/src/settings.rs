@@ -86,6 +86,7 @@ use gpui_component::{
     StyledExt as _,
 };
 use wipemark_engine::http::KeyFault;
+use wipemark_engine::strata::Kind;
 use wipemark_engine::{ChatSupport, Unavailable};
 use wipemark_i18n::{args, t, t_args, LanguagePreference, Message};
 use wipemark_models::host::Host;
@@ -383,6 +384,8 @@ pub enum Setting {
     EngineServes,
     /// D878: the Strata run configuration, shown and set up by its file.
     EngineStrata,
+    /// D888: Basalt's, the same.
+    EngineBasalt,
     EngineKeep,
     EngineIdle,
     /// E2-dflash2: decode with the model's draft when one is downloaded
@@ -464,7 +467,7 @@ impl Setting {
     /// *move*: a reader opens the window for the marks. Where the line
     /// numbers sit comes straight after, because it too is about what a
     /// pane shows rather than how it moves.
-    pub const ALL: [Setting; 45] = [
+    pub const ALL: [Setting; 46] = [
         Self::Appearance,
         Self::Language,
         Self::ShortcutShow,
@@ -489,6 +492,7 @@ impl Setting {
         Self::EngineServes,
         // D878: under the choice it belongs to.
         Self::EngineStrata,
+        Self::EngineBasalt,
         Self::EngineKeep,
         Self::EngineIdle,
         // E2-dflash2
@@ -541,6 +545,7 @@ impl Setting {
             | Self::CompareAutosave => Section::Compare,
             Self::EngineServes
             | Self::EngineStrata
+            | Self::EngineBasalt
             | Self::EngineKeep
             | Self::EngineIdle
             | Self::EngineSpeculative
@@ -588,6 +593,7 @@ impl Setting {
             Self::CompareAutosave => Message::SettingsCompareAutosaveTitle,
             Self::EngineServes => Message::SettingsEngineServesTitle,
             Self::EngineStrata => Message::SettingsEngineStrataTitle,
+            Self::EngineBasalt => Message::SettingsEngineBasaltTitle,
             Self::EngineKeep => Message::SettingsEngineKeepTitle,
             Self::EngineIdle => Message::SettingsEngineIdleTitle,
             Self::EngineSpeculative => Message::SettingsEngineSpeculativeTitle,
@@ -648,6 +654,7 @@ impl Setting {
             Self::CompareAutosave => Message::SettingsCompareAutosaveDescription,
             Self::EngineServes => Message::SettingsEngineServesDescription,
             Self::EngineStrata => Message::SettingsEngineStrataDescription,
+            Self::EngineBasalt => Message::SettingsEngineBasaltDescription,
             Self::EngineKeep => Message::SettingsEngineKeepDescription,
             Self::EngineIdle => Message::SettingsEngineIdleDescription,
             Self::EngineSpeculative => Message::SettingsEngineSpeculativeDescription,
@@ -723,6 +730,7 @@ impl Setting {
             Self::CompareAutosave => Storage::Row(config::COMPARE_AUTOSAVE_KEY),
             Self::EngineServes => Storage::Row(config::ENGINE_SERVES_KEY),
             Self::EngineStrata => Storage::Row(config::ENGINE_STRATA_CONFIG_KEY),
+            Self::EngineBasalt => Storage::Row(config::ENGINE_BASALT_CONFIG_KEY),
             Self::EngineKeep => Storage::Row(config::ENGINE_LOCAL_KEEP_KEY),
             Self::EngineIdle => Storage::Row(config::ENGINE_LOCAL_IDLE_KEY),
             Self::EngineSpeculative => Storage::Row(config::ENGINE_LOCAL_SPECULATIVE_KEY),
@@ -1053,7 +1061,9 @@ pub struct Preferences {
     serves: Serves,
     /// The `engine.strata.config` row and the model its run configuration
     /// names, when one is named (D878). Read at launch; set up by its file.
-    strata: Option<duty::Strata>,
+    strata: Option<duty::EngineProcess>,
+    /// The `engine.basalt.config` row, the same way (D888).
+    basalt: Option<duty::EngineProcess>,
     /// How long the model on this machine is kept, and whether it is
     /// locked in RAM — the three `engine.local.*` rows. Read by the
     /// `EngineHost`, which is where they take effect.
@@ -1425,6 +1435,7 @@ impl Preferences {
             added,
             serves,
             strata,
+            basalt,
             local,
             hotkeys,
             onto,
@@ -1562,6 +1573,7 @@ impl Preferences {
             store,
             serves,
             strata,
+            basalt,
             local,
             // Asked with the scan, off this thread: registering the
             // backends loads every one of their libraries.
@@ -2370,10 +2382,14 @@ impl Preferences {
         self.serves
     }
 
-    /// The Strata run configuration the row names, when it names one
-    /// (D878).
-    pub fn strata_config(&self) -> Option<&Path> {
-        self.strata.as_ref().map(|strata| strata.config.as_path())
+    /// The run configuration the row of `kind` names, when it names one
+    /// (D878, D888).
+    pub fn process_config(&self, kind: Kind) -> Option<&Path> {
+        let process = match kind {
+            Kind::Strata => self.strata.as_ref(),
+            Kind::Basalt => self.basalt.as_ref(),
+        };
+        process.map(|process| process.config.as_path())
     }
 
     /// The local model's three rows.
@@ -2930,6 +2946,7 @@ impl Preferences {
                 // (F26, D745).
                 looked: self.models_scanned(),
                 strata: self.strata.as_ref(),
+                basalt: self.basalt.as_ref(),
             },
             role,
             // The pin, when the command line named one. Nothing else
@@ -5414,7 +5431,8 @@ impl SettingsView {
             Setting::CompareSyncScroll => self.sync_scroll_switch(cx).into_any_element(),
             Setting::CompareAutosave => self.autosave_switch(cx).into_any_element(),
             Setting::EngineServes => self.serves_selector().into_any_element(),
-            Setting::EngineStrata => self.strata_line(cx).into_any_element(),
+            Setting::EngineStrata => self.process_line(Kind::Strata, cx).into_any_element(),
+            Setting::EngineBasalt => self.process_line(Kind::Basalt, cx).into_any_element(),
             Setting::EngineKeep => self.keep_choice(cx).into_any_element(),
             Setting::EngineIdle => self.idle_selector(cx).into_any_element(),
             Setting::EngineSpeculative => self.speculative_switch(cx).into_any_element(),
@@ -5817,16 +5835,16 @@ impl SettingsView {
             .menu_width(CONTROL_COLUMN)
     }
 
-    /// The Strata engine's row (D878): set up by its run configuration and
-    /// not here, so a line saying which file, or that none is named — no
-    /// control.
-    fn strata_line(&self, cx: &Context<Self>) -> impl IntoElement {
+    /// The row of a Strata or a Basalt engine (D878, D888): set up by its run
+    /// configuration and not here, so a line saying which file, or that none
+    /// is named — no control.
+    fn process_line(&self, kind: Kind, cx: &Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         div()
             .text_sm()
             .text_color(muted)
-            .child(SharedString::from(strata_line(
-                self.preferences.read(cx).strata_config(),
+            .child(SharedString::from(process_line(
+                self.preferences.read(cx).process_config(kind),
             )))
     }
 
@@ -9505,27 +9523,31 @@ fn on_duty_line(performer: &Performer) -> (IconName, Tone, String) {
                 &args!("model" => local.display.clone()),
             ),
         ),
-        // A Strata engine on this machine (D878): never a warning either.
-        Performer::Strata(strata) => (
+        // A Strata or a Basalt engine on this machine (D878, D888): never a
+        // warning either.
+        Performer::Process(process) => (
             IconName::Microchip,
             Tone::Good,
             t_args(
-                Message::SettingsEngineStateReadyStrata,
-                &args!("config" => strata.config.display().to_string()),
+                Message::SettingsEngineStateReadyProcess,
+                &args!(
+                    "engine" => process.kind.title(),
+                    "config" => process.config.display().to_string(),
+                ),
             ),
         ),
     }
 }
 
-/// The Strata row's line (D878): which run configuration sets it up, or
-/// that none is named.
-fn strata_line(config: Option<&Path>) -> String {
+/// The line of an engine process's row (D878): which run configuration sets
+/// it up, or that none is named.
+fn process_line(config: Option<&Path>) -> String {
     match config {
         Some(config) => t_args(
-            Message::SettingsEngineStrataConfig,
+            Message::SettingsEngineProcessConfig,
             &args!("path" => config.display().to_string()),
         ),
-        None => t(Message::SettingsEngineStrataNone),
+        None => t(Message::SettingsEngineProcessNone),
     }
 }
 
@@ -9560,10 +9582,30 @@ fn vacancy_line(vacancy: &Vacancy) -> (IconName, Tone, String) {
             t(Message::SettingsEngineStateStarting),
         ),
         // D878: chosen, and set up by a file nobody named.
-        Vacancy::StrataNotSetUp => (
+        Vacancy::ProcessNotSetUp(kind) => (
             IconName::TriangleExclamation,
             Tone::Warn,
-            t(Message::SettingsEngineStateStrataNotSetUp),
+            t_args(
+                Message::SettingsEngineStateProcessNotSetUp,
+                &args!("engine" => kind.title()),
+            ),
+        ),
+        // D888: chosen, and its row names the other engine's file.
+        Vacancy::ProcessMismatch {
+            chosen,
+            starts,
+            config,
+        } => (
+            IconName::TriangleExclamation,
+            Tone::Warn,
+            t_args(
+                Message::SettingsEngineStateProcessMismatch,
+                &args!(
+                    "engine" => chosen.title(),
+                    "starts" => starts.title(),
+                    "config" => config.display().to_string(),
+                ),
+            ),
         ),
         // E8-1: a model the person added — its fix is theirs, never a
         // download.
@@ -10531,40 +10573,61 @@ mod tests {
         );
     }
 
-    /// D878: the Strata row says which run configuration sets it up, or
-    /// that none does; the banner says a Strata engine keeps the document
-    /// on this machine, and warns when none is named.
+    /// D878, D888: the row of a Strata or a Basalt engine says which run
+    /// configuration sets it up, or that none does; the banner names the
+    /// engine chosen and no other, says it keeps the document on this
+    /// machine, and warns when none is named or the file is the other's.
     #[test]
-    fn the_strata_row_and_banner_say_what_sets_it_up() {
+    fn the_row_and_banner_of_an_engine_process_say_what_sets_it_up() {
         let config = Path::new("/configs/qwen4.run.json");
         assert_eq!(
-            strata_line(Some(config)),
+            process_line(Some(config)),
             t_args(
-                Message::SettingsEngineStrataConfig,
+                Message::SettingsEngineProcessConfig,
                 &args!("path" => config.display().to_string()),
             )
         );
-        assert_eq!(strata_line(None), t(Message::SettingsEngineStrataNone));
+        assert_eq!(process_line(None), t(Message::SettingsEngineProcessNone));
 
-        let (_, tone, lines) = engine_banner(
-            &Duty::assigned(Performer::Strata(duty::Strata {
+        for (kind, other) in [(Kind::Strata, Kind::Basalt), (Kind::Basalt, Kind::Strata)] {
+            let says = |duty: Duty| {
+                let (_, tone, lines) = engine_banner(&duty, false);
+                (tone, lines[0].clone())
+            };
+            let (tone, line) = says(Duty::assigned(Performer::Process(duty::EngineProcess {
+                kind,
                 config: config.to_owned(),
-                kind: wipemark_engine::strata::Kind::Strata,
+                starts: Some(kind),
                 model_name: Some("Qwen4-35B-A3B".to_owned()),
-            })),
-            false,
-        );
-        assert_eq!(tone, Tone::Good);
-        assert_eq!(
-            lines[0],
-            t_args(
-                Message::SettingsEngineStateReadyStrata,
-                &args!("config" => config.display().to_string()),
-            )
-        );
-        let (_, tone, lines) = engine_banner(&Duty::Vacant(Vacancy::StrataNotSetUp), false);
-        assert_eq!(tone, Tone::Warn);
-        assert_eq!(lines[0], t(Message::SettingsEngineStateStrataNotSetUp));
+            })));
+            assert_eq!(tone, Tone::Good);
+            assert!(line.contains(kind.title()), "{line}");
+            assert!(!line.contains(other.title()), "{line}");
+            assert!(line.contains("qwen4.run.json"), "{line}");
+
+            let (tone, line) = says(Duty::Vacant(Vacancy::ProcessNotSetUp(kind)));
+            assert_eq!(tone, Tone::Warn);
+            assert!(line.contains(kind.title()), "{line}");
+            assert!(!line.contains(other.title()), "{line}");
+
+            let (tone, line) = says(Duty::Vacant(Vacancy::ProcessMismatch {
+                chosen: kind,
+                starts: other,
+                config: config.to_owned(),
+            }));
+            assert_eq!(tone, Tone::Warn);
+            assert_eq!(
+                line,
+                t_args(
+                    Message::SettingsEngineStateProcessMismatch,
+                    &args!(
+                        "engine" => kind.title(),
+                        "starts" => other.title(),
+                        "config" => config.display().to_string(),
+                    ),
+                )
+            );
+        }
     }
 
     fn every_standing() -> Vec<Standing> {
@@ -10770,6 +10833,7 @@ mod tests {
                 speculative: true,
                 looked: true,
                 strata: None,
+                basalt: None,
             },
             Role::Rewrite,
             duty::Pick::Live,
@@ -10824,6 +10888,7 @@ mod tests {
                 speculative: true,
                 looked: true,
                 strata: None,
+                basalt: None,
             },
             Role::Rewrite,
             duty::Pick::Live,
@@ -10900,6 +10965,7 @@ mod tests {
                 speculative: true,
                 looked: true,
                 strata: None,
+                basalt: None,
             },
             Role::Rewrite,
             duty::Pick::Live,

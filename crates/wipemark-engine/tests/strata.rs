@@ -16,9 +16,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use wipemark_engine::strata::basalt;
 use wipemark_engine::strata::chat::{Family, Piece};
 use wipemark_engine::strata::tokenizer::Tokenizer;
+use wipemark_engine::strata::{basalt, model_id_of, served_by, Kind};
 use wipemark_engine::{
     CancellationToken, ChatRefusal, ChatRequest, EngineError, FinishReason, LoadProgress, LoadSink,
     RewriteEngine, SamplingParams, StrataConfig, StrataEngine, Unavailable,
@@ -157,6 +157,7 @@ struct Rig {
     scratch: Scratch,
     tokenizer: Tokenizer,
     config: PathBuf,
+    kind: Kind,
     log: PathBuf,
 }
 
@@ -204,6 +205,7 @@ impl Rig {
             scratch,
             tokenizer,
             config: path,
+            kind: Kind::Strata,
             log,
         }
     }
@@ -212,7 +214,7 @@ impl Rig {
     /// the engine starts in, its chat's protocol `protocol`, and the run
     /// configuration names no tokenizer.
     fn basalt(name: &str, protocol: &str) -> Rig {
-        let rig = Rig::with(
+        let mut rig = Rig::with(
             name,
             "answer",
             "Hello world",
@@ -225,13 +227,14 @@ impl Rig {
         let model = rig.scratch.0.join("model.basalt");
         write_basalt(&model, &pack.join("tokenizer"), protocol);
         std::fs::remove_dir_all(pack).expect("no pack beside the model");
+        rig.kind = Kind::Basalt;
         rig
     }
 
     fn engine(&self) -> StrataEngine {
         StrataEngine::new(StrataConfig {
             quit_wait: Duration::from_secs(5),
-            ..StrataConfig::new("strata:fake", &self.config)
+            ..StrataConfig::new(self.kind, "strata:fake", &self.config)
         })
     }
 
@@ -300,9 +303,6 @@ async fn the_engine_starts_says_ready_and_streams_an_answer_token_by_token() {
     assert_eq!(streamed.drain().collect::<Vec<_>>(), ["Hello", " world"]);
     assert!(engine.info().local);
     assert_eq!(engine.info().model_id, "strata:fake");
-    // Built from the file alone, it is named after the model the file names
-    // (`model_name` is "fake-model" in every rig; the file is run.config.json).
-    assert_eq!(StrataConfig::of(&rig.config).model_id, "strata:fake-model");
 
     // Started as `exe --serve args…`, once, and reused.
     assert_eq!(rig.heard()[0], "ARGV --serve --pack pack");
@@ -540,7 +540,7 @@ async fn a_cancel_the_engine_does_not_honour_ends_the_engine() {
         let engine = Arc::new(StrataEngine::new(StrataConfig {
             quit_wait: Duration::from_secs(5),
             stop_wait,
-            ..StrataConfig::new("strata:fake", &rig.config)
+            ..StrataConfig::new(rig.kind, "strata:fake", &rig.config)
         }));
         let (sink, streamed) = flume::unbounded();
         let cancel = CancellationToken::new();
@@ -606,7 +606,7 @@ async fn an_engine_that_ignores_quit_is_killed_and_reaped() {
     let rig = Rig::new("stubborn", "ignore-quit");
     let engine = StrataEngine::new(StrataConfig {
         quit_wait: Duration::from_millis(300),
-        ..StrataConfig::new("strata:fake", &rig.config)
+        ..StrataConfig::new(rig.kind, "strata:fake", &rig.config)
     });
     engine.warmup().await.expect("started");
     let pid = engine.process_id().expect("a process");
@@ -683,7 +683,11 @@ async fn an_engine_silent_past_its_ready_wait_is_ended_and_refused() {
 #[tokio::test]
 async fn what_cannot_run_is_refused_before_a_process_starts() {
     // No run configuration.
-    let missing = StrataEngine::new(StrataConfig::new("strata:x", "/nonexistent/run.json"));
+    let missing = StrataEngine::new(StrataConfig::new(
+        Kind::Strata,
+        "strata:x",
+        "/nonexistent/run.json",
+    ));
     assert!(matches!(
         missing.warmup().await,
         Err(EngineError::Unavailable(Unavailable::NoSuchFile { .. }))
@@ -732,11 +736,14 @@ async fn what_cannot_run_is_refused_before_a_process_starts() {
 #[tokio::test]
 async fn a_basalt_engine_is_spoken_to_from_its_model_file_alone() {
     let rig = Rig::basalt("basalt", "qwen4");
-    let config = StrataConfig::of(&rig.config);
-    assert_eq!(config.model_id, "basalt:fake-model");
+    // Named as its callers name it: after the model the file names.
+    let served = served_by(&rig.config);
+    assert_eq!(served.kind, Some(Kind::Basalt));
+    let model_id = model_id_of(&rig.config, Kind::Basalt, served.model_name.as_deref());
+    assert_eq!(model_id, "basalt:fake-model");
     let engine = StrataEngine::new(StrataConfig {
         quit_wait: Duration::from_secs(5),
-        ..config
+        ..StrataConfig::new(Kind::Basalt, model_id, &rig.config)
     });
     let done = engine
         .complete(
@@ -794,6 +801,29 @@ async fn a_basalt_model_that_cannot_be_spoken_to_is_refused_before_a_process_sta
         other => panic!("no model file, got {other:?}"),
     }
     assert_eq!(rig.starts(), 0);
+}
+
+/// D888: the engine asked for is the engine started. A run configuration
+/// that became the other one's since it was named starts nothing.
+#[tokio::test]
+async fn a_configuration_of_the_other_engine_starts_nothing() {
+    for (mut rig, asked, starts) in [
+        (Rig::new("asked-basalt", "answer"), Kind::Basalt, "Strata"),
+        (Rig::basalt("asked-strata", "qwen4"), Kind::Strata, "Basalt"),
+    ] {
+        rig.kind = asked;
+        match rig.engine().warmup().await {
+            Err(EngineError::Unavailable(Unavailable::LoadFailed { detail })) => {
+                assert!(
+                    detail.contains(&format!("starts a {starts} one")),
+                    "{detail}"
+                );
+                assert!(detail.contains(asked.title()), "{detail}");
+            }
+            other => panic!("the other engine's configuration, got {other:?}"),
+        }
+        assert_eq!(rig.starts(), 0);
+    }
 }
 
 /// The tokenizer against ids Strata's own tokenizer gave for the same text
