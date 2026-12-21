@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use wipemark_engine::strata::chat::{Family, Piece};
 use wipemark_engine::strata::tokenizer::Tokenizer;
 use wipemark_engine::strata::{basalt, model_id_of, served_by, Kind};
@@ -123,7 +124,7 @@ fn write_tokenizer(dir: &Path, template: &str) {
 /// The tokenizer in `dir` as a one-file Basalt model at `path`, whose
 /// metadata names `protocol` as its chat's. Little endian: a 64 KiB header
 /// — magic, version 2, the number of sections, then 128 bytes for each:
-/// name, offset, size — and the sections after it.
+/// name, offset, size, sha256 — and the sections after it.
 fn write_basalt(path: &Path, dir: &Path, protocol: &str) {
     let meta = json!({ "gguf_kv": { "tokenizer.chat_protocol": protocol } });
     let mut sections = vec![("meta".to_owned(), meta.to_string().into_bytes())];
@@ -146,6 +147,7 @@ fn write_basalt(path: &Path, dir: &Path, protocol: &str) {
         file[at..at + name.len()].copy_from_slice(name.as_bytes());
         file[at + 64..at + 72].copy_from_slice(&offset.to_le_bytes());
         file[at + 72..at + 80].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+        file[at + 80..at + 112].copy_from_slice(&Sha256::digest(bytes));
         file.extend_from_slice(bytes);
     }
     std::fs::write(path, file).expect("a Basalt model");

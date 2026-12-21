@@ -15,7 +15,9 @@
 //!
 //! The header and the table fit in the first 64 KiB; a section's offset is
 //! inside the file of its own part. Only the sections named here are read —
-//! about 25 MB of a file of tens of gigabytes.
+//! about 25 MB of a file of tens of gigabytes — and each is held to its
+//! sha256: a vocabulary with one byte changed can still be a vocabulary, and
+//! its prompt fluent tokens that say something else.
 //!
 //! **The chat format is the pack's word, not a template's.** A Qwen4 pack
 //! carries no Jinja template: its metadata says
@@ -27,6 +29,8 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha256};
 
 use super::tokenizer::{Tokenizer, TokenizerError};
 
@@ -61,6 +65,8 @@ pub enum ModelFileError {
     NoSection(&'static str),
     #[error("the {0} section lies outside its file or is too large")]
     BadSection(&'static str),
+    #[error("the {0} section's sha256 is not the header's: the model file is damaged")]
+    Damaged(&'static str),
     #[error("the {section} section does not read: {why}")]
     Unreadable { section: &'static str, why: String },
     #[error(transparent)]
@@ -108,8 +114,8 @@ impl Facts {
 ///
 /// # Errors
 /// A file that does not read, is not a Basalt model file of a version this
-/// build knows, lacks a section, or whose tokenizer this build does not
-/// have.
+/// build knows, lacks a section or holds a damaged one, or whose tokenizer
+/// this build does not have.
 pub fn read(path: &Path) -> Result<Model, ModelFileError> {
     let mut pack = Pack::open(path)?;
     let summary = pack.json("tokenizer/tokenizer.json")?;
@@ -150,6 +156,7 @@ struct Section {
     part: u8,
     offset: u64,
     bytes: u64,
+    sha256: [u8; 32],
 }
 
 struct Pack {
@@ -178,11 +185,14 @@ impl Pack {
             .map(|entry| {
                 let name = &entry[..64];
                 let end = name.iter().position(|b| *b == 0).unwrap_or(name.len());
+                let mut sha256 = [0; 32];
+                sha256.copy_from_slice(&entry[80..112]);
                 Section {
                     name: String::from_utf8_lossy(&name[..end]).into_owned(),
                     offset: u64_at(entry, 64),
                     bytes: u64_at(entry, 72),
                     part: entry[112],
+                    sha256,
                 }
             })
             .collect();
@@ -200,7 +210,7 @@ impl Pack {
             .iter()
             .find(|section| section.name == name)
             .ok_or(ModelFileError::NoSection(name))?;
-        let (offset, bytes) = (section.offset, section.bytes);
+        let (offset, bytes, sha256) = (section.offset, section.bytes, section.sha256);
         let mut other;
         let (file, path) = if section.part == 0 {
             (&mut self.file, self.path.clone())
@@ -225,6 +235,9 @@ impl Pack {
         file.seek(SeekFrom::Start(offset))
             .and_then(|_| file.read_exact(&mut read))
             .map_err(|e| io(&path, e))?;
+        if Sha256::digest(&read)[..] != sha256 {
+            return Err(ModelFileError::Damaged(name));
+        }
         Ok(read)
     }
 
@@ -311,6 +324,7 @@ pub(crate) mod tests {
     use std::path::{Path, PathBuf};
 
     use serde_json::json;
+    use sha2::{Digest, Sha256};
 
     use super::{
         part_path, read, File, ModelFileError, ENTRY, HEAD, HEADER_BYTES, MAGIC, SECTION_LIMIT,
@@ -337,7 +351,9 @@ pub(crate) mod tests {
     }
 
     /// One part's bytes: its header, the table of `listed` (name, part,
-    /// offset, bytes) and `body` after the first 64 KiB.
+    /// offset, bytes) and `body` after the first 64 KiB. A section that is in
+    /// `body` has its sha256; one of another part, that is there at the same
+    /// place, is given it by [`digest`].
     fn part(
         version: u32,
         (index, further): (u8, u8),
@@ -358,9 +374,21 @@ pub(crate) mod tests {
             entry[64..72].copy_from_slice(&offset.to_le_bytes());
             entry[72..80].copy_from_slice(&bytes.to_le_bytes());
             entry[112] = *part;
+            let inside = offset
+                .checked_sub(HEADER_BYTES as u64)
+                .and_then(|from| Some(from as usize..from.checked_add(*bytes)? as usize))
+                .and_then(|range| body.get(range));
+            if let Some(section) = inside {
+                entry[80..112].copy_from_slice(&Sha256::digest(section));
+            }
         }
         file.extend_from_slice(body);
         file
+    }
+
+    /// Gives the section `n` of the table in `file` the sha256 of `bytes`.
+    fn digest(file: &mut [u8], n: usize, bytes: &[u8]) {
+        file[HEAD + n * ENTRY + 80..][..32].copy_from_slice(&Sha256::digest(bytes));
     }
 
     /// The sections of a small Qwen4 model, with `meta` as its metadata.
@@ -457,7 +485,10 @@ pub(crate) mod tests {
                 body.extend_from_slice(&bytes);
             }
         }
-        std::fs::write(&first, part(3, (0, 1), 7, &listed, &body)).expect("part 1");
+        let mut file = part(3, (0, 1), 7, &listed, &body);
+        let meta = listed.iter().position(|(name, ..)| *name == "meta");
+        digest(&mut file, meta.expect("listed"), &later);
+        std::fs::write(&first, file).expect("part 1");
         let write_second = |index, pack| {
             let listed = [("meta", index, at, later.len() as u64)];
             std::fs::write(&second, part(3, (index, 1), pack, &listed, &later)).expect("part 2");
@@ -480,6 +511,38 @@ pub(crate) mod tests {
             Err(ModelFileError::NotFirstPart(_))
         ));
         assert_eq!(part_path(Path::new("/m/one.basalt"), 1), None);
+    }
+
+    /// One byte of a section, and what it says still reads: the type of
+    /// `<|im_end|>` made an ordinary token's, a token spelled otherwise.
+    #[test]
+    fn a_section_that_is_not_its_sha256_is_refused_by_name() {
+        let dir = Scratch::new("damaged");
+        let path = dir.0.join("tiny.basalt");
+        write(&path, &sections(&qwen4()));
+        let whole = std::fs::read(&path).expect("written");
+        let find = |needle: &[u8]| {
+            let at = whole.windows(needle.len()).position(|w| w == needle);
+            at.expect("in the file")
+        };
+        for (section, at, byte) in [
+            ("tokenizer/token_type.json", find(b"1,3,3,3,4,4]") + 6, b'1'),
+            ("tokenizer/vocab.json", find(b"\"xyz\"") + 1, b'w'),
+            ("tokenizer/merges.txt", find(b"aa a\n") + 4, b' '),
+            ("meta", find(b"Tiny"), b'L'),
+        ] {
+            let mut file = whole.clone();
+            assert_ne!(file[at], byte, "{section}");
+            file[at] = byte;
+            std::fs::write(&path, &file).expect("written");
+            let refused = read(&path).expect_err(section);
+            assert!(
+                matches!(refused, ModelFileError::Damaged(name) if name == section),
+                "{section}: {refused}"
+            );
+        }
+        std::fs::write(&path, &whole).expect("written");
+        read(&path).expect("the whole file still reads");
     }
 
     #[test]

@@ -44,6 +44,10 @@ serde.workspace = true
 # pre-tokenizer's regular expression, with the Unicode classes it names.
 # Already in the lock through the tree: an edge, no package.
 regex = "1"
+# Holds each section read from a Basalt model file to the sha256 its header
+# gives (src/strata/basalt.rs). The downloader's own crate, already in the
+# lock: an edge, no package.
+sha2.workspace = true
 # Log lines from the local engine's worker: lengths and timings, never a
 # prompt or a completion.
 tracing.workspace = true

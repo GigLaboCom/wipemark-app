@@ -63,6 +63,8 @@ pub enum TokenizerError {
     Normalizer(String),
     #[error("merge {line} is not a pair of tokens in the vocabulary")]
     BadMerge { line: usize },
+    #[error("merge {line} repeats an earlier pair")]
+    RepeatedMerge { line: usize },
     #[error("the vocabulary has no token for byte {0:#04x}")]
     MissingByte(u8),
 }
@@ -92,8 +94,10 @@ impl Tokenizer {
     ///
     /// # Errors
     /// A file that is not there or does not parse, a pre-tokenizer or a
-    /// normalizer this build does not have, a merge that names a token the
-    /// vocabulary does not hold, a byte with no token.
+    /// normalizer this build does not have, ids that are not each of `0..`
+    /// the vocabulary's length once, a type list of another length, a merge
+    /// that names a token the vocabulary does not hold or repeats a pair, a
+    /// byte with no token.
     pub fn load(dir: &Path) -> Result<Tokenizer, TokenizerError> {
         let read = |name: &str| {
             std::fs::read_to_string(dir.join(name)).map_err(|e| TokenizerError::Unreadable {
@@ -155,6 +159,7 @@ impl Tokenizer {
             .as_object()
             .ok_or_else(|| unreadable("vocab.json", "not an object"))?;
         let mut tokens = vec![String::new(); vocab.len()];
+        let mut taken = vec![false; vocab.len()];
         let mut ids = HashMap::with_capacity(vocab.len());
         for (token, id) in vocab {
             let id = id
@@ -162,18 +167,28 @@ impl Tokenizer {
                 .and_then(|id| u32::try_from(id).ok())
                 .filter(|id| (*id as usize) < tokens.len())
                 .ok_or_else(|| unreadable("vocab.json", "an id outside the vocabulary"))?;
+            if std::mem::replace(&mut taken[id as usize], true) {
+                return Err(unreadable(
+                    "vocab.json",
+                    &format!("two tokens share the id {id}"),
+                ));
+            }
             tokens[id as usize].clone_from(token);
             ids.insert(token.clone(), id);
-        }
-        if ids.len() != tokens.len() {
-            return Err(unreadable("vocab.json", "two tokens share an id"));
         }
         let types: Vec<u8> = types
             .as_array()
             .ok_or_else(|| unreadable("token_type.json", "not a list"))?
             .iter()
-            .map(|t| t.as_u64().and_then(|t| u8::try_from(t).ok()).unwrap_or(1))
-            .collect();
+            .map(|t| t.as_u64().and_then(|t| u8::try_from(t).ok()))
+            .collect::<Option<_>>()
+            .ok_or_else(|| unreadable("token_type.json", "a type that is not a small number"))?;
+        // A short list would leave the last tokens, `<|im_end|>` among them,
+        // ordinary text.
+        if types.len() != tokens.len() {
+            let why = format!("{} types for {} tokens", types.len(), tokens.len());
+            return Err(unreadable("token_type.json", &why));
+        }
 
         let mut ranked = HashMap::new();
         for (line, merge) in merges.lines().enumerate() {
@@ -192,7 +207,11 @@ impl Tokenizer {
                 return Err(TokenizerError::BadMerge { line: line + 1 });
             };
             let rank = u32::try_from(ranked.len()).unwrap_or(u32::MAX);
-            ranked.entry((left, right)).or_insert((rank, merged));
+            // Which of two ranks counts is not said anywhere: Strata's and
+            // Basalt's own readers keep the last, others the first.
+            if ranked.insert((left, right), (rank, merged)).is_some() {
+                return Err(TokenizerError::RepeatedMerge { line: line + 1 });
+            }
         }
 
         let alphabet = byte_alphabet();
@@ -653,6 +672,45 @@ pub(crate) mod tests {
         let refused = Tokenizer::from_parts(&json!({}), &vocab, &types, "Hello nowhere\n")
             .expect_err("a merge naming no token");
         assert_eq!(refused, TokenizerError::BadMerge { line: 1 });
+    }
+
+    /// Each of these used to read, and gave other tokens in silence.
+    #[test]
+    fn files_that_do_not_fit_together_are_refused() {
+        let (summary, vocab, types, merges) = tiny_parts("qwen4");
+        let refused = |vocab: &serde_json::Value, types: &serde_json::Value, merges: &str| {
+            Tokenizer::from_parts(&summary, vocab, types, merges)
+                .expect_err("refused")
+                .to_string()
+        };
+        let count = vocab.as_object().expect("an object").len();
+
+        let mut short = types.clone();
+        short.as_array_mut().expect("a list").pop();
+        let why = refused(&vocab, &short, &merges);
+        assert_eq!(
+            why,
+            format!("token_type.json: {} types for {count} tokens", count - 1)
+        );
+        let mut word = types.clone();
+        word[0] = json!("normal");
+        assert!(refused(&vocab, &word, &merges).starts_with("token_type.json: a type"));
+
+        let mut shared = vocab.clone();
+        shared["xyz"] = json!(0);
+        assert_eq!(
+            refused(&shared, &types, &merges),
+            "vocab.json: two tokens share the id 0"
+        );
+        let mut outside = vocab.clone();
+        outside["xyz"] = json!(count);
+        assert!(refused(&outside, &types, &merges).contains("outside the vocabulary"));
+
+        let line = merges.lines().count() + 1;
+        assert_eq!(
+            refused(&vocab, &types, &format!("{merges}H e\n")),
+            format!("merge {line} repeats an earlier pair")
+        );
     }
 
     #[test]
