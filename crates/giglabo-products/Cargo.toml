@@ -11,8 +11,8 @@ description = "The other GigLabo products: a toolbar button, and the cards of th
 # gpui-kit-grid's `crates/products` (its "More from GigLabo"), ported from
 # gpui-kit to gpui and gpui-component, under the same package name so that
 # moving it into a repository both applications share is a move and not a
-# rename (D836). `products.json` and `icons/` are that crate's, unchanged:
-# the list is data, not code.
+# rename (D836). `products.json` and `icons/` are that crate's: the list is
+# data, not code. Only a link's `utm_source` differs, naming this application.
 #
 # A leaf, and locale-neutral: no wipemark crate, no catalogue. The host
 # hands in every word a person reads here but the products' own, and opens
