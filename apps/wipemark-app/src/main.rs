@@ -1747,6 +1747,9 @@ fn main() -> std::process::ExitCode {
             integrate::start();
             // Must come before anything else touches a component or a theme.
             gpui_component::init(cx);
+            // Before the first window, and before the library looks for one
+            // itself (D892).
+            theme::keep_the_desktop_font(cx);
             // Every window built after this tells GPUI when the pointer
             // has left it, so no hover — and no tooltip — outlives the
             // pointer (F34, D795).

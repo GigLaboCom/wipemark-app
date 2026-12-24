@@ -13,7 +13,7 @@
 //! preference is applied inside the window builder rather than next to
 //! the other globals.
 
-use gpui::{App, Window};
+use gpui::{font, App, Window};
 use gpui_component::{Theme, ThemeMode};
 use wipemark_i18n::{t, Message};
 
@@ -131,9 +131,50 @@ impl ThemePreference {
     }
 }
 
+/// Give the theme the desktop's own font, as GPUI finds it. Called once
+/// from `main`, right after `gpui_component::init`.
+///
+/// Left to itself gpui-component (since 1.1) passes over a system font whose
+/// bold is not a face of its own and takes the next common one: Ubuntu's is
+/// a variable font, so on Ubuntu every window would be in DejaVu Sans. A
+/// theme that names its font is not asked again.
+pub fn keep_the_desktop_font(cx: &mut App) {
+    let system = font(".SystemUIFont");
+    let text = cx.text_system();
+    let family = text
+        .get_font_for_id(text.resolve_font(&system))
+        .map_or(system.family, |found| found.family);
+    Theme::update(cx, |theme| theme.font_family = family);
+}
+
 #[cfg(test)]
 mod tests {
     use super::ThemePreference;
+
+    /// D892: the windows are in the font the desktop is, whatever faces it
+    /// has — also after a change of appearance, which loads the theme anew.
+    /// With the machine's real fonts.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_windows_keep_the_desktop_s_own_font() {
+        use gpui_component::ActiveTheme as _;
+
+        let mut cx = crate::footage::context();
+        let desktop = cx.update(|cx| {
+            let text = cx.text_system();
+            text.get_font_for_id(text.resolve_font(&gpui::font(".SystemUIFont")))
+                .map(|found| found.family)
+        });
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            super::keep_the_desktop_font(cx);
+        });
+        let named = cx.update(|cx| cx.theme().font_family.clone());
+        assert_eq!(Some(named), desktop);
+        cx.update(|cx| ThemePreference::Dark.apply(None, cx));
+        let named = cx.update(|cx| cx.theme().font_family.clone());
+        assert_eq!(Some(named), desktop, "after a change of appearance");
+    }
 
     /// Three buttons wearing one glyph are three buttons with a
     /// decoration where their icon should be — the segmented control
