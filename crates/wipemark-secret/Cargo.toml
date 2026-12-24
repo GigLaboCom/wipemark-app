@@ -16,7 +16,6 @@ description = "Wipemark — the OS credential store, behind one type"
 # pulls in for its own use of Core Foundation.
 keyring = "4.2"
 thiserror.workspace = true
-tracing.workspace = true
 
 [lints]
 workspace = true

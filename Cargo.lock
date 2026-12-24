@@ -8987,7 +8987,6 @@ dependencies = [
  "wipemark-i18n",
  "wipemark-image",
  "wipemark-intake",
- "wipemark-license",
  "wipemark-llama-sys",
  "wipemark-log",
  "wipemark-models",
@@ -9221,7 +9220,6 @@ version = "0.1.5"
 dependencies = [
  "keyring",
  "thiserror 2.0.20",
- "tracing",
 ]
 
 [[package]]

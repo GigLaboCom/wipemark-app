@@ -206,7 +206,6 @@ wipemark-image = { path = "crates/wipemark-image" }
 wipemark-pixels = { path = "crates/wipemark-pixels" }
 wipemark-picture = { path = "crates/wipemark-picture" }
 wipemark-intake = { path = "crates/wipemark-intake" }
-wipemark-license = { path = "crates/wipemark-license" }
 wipemark-log = { path = "crates/wipemark-log" }
 wipemark-store = { path = "crates/wipemark-store" }
 wipemark-secret = { path = "crates/wipemark-secret" }
