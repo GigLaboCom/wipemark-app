@@ -24,7 +24,7 @@
 #           watcher's log for the item's RegisterStatusNotifierItem;
 #   3. prints one line per round and exits non-zero on the first failure.
 #
-# How to run it (from the repository root, after the submodule step):
+# How to run it (from the repository root):
 #     LIBRARY_PATH=<dir with libxkbcommon-x11.so> scripts/verify/linux-tray/headless.sh
 #   (LIBRARY_PATH only where linking GPUI needs it, as on the owner's host.)
 #

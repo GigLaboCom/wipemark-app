@@ -1,4 +1,5 @@
-//! Copies the example's and the story's sources out of the submodule into
+//! Copies the example's and the story's sources out of the gpui-kit
+//! checkout into
 //! OUT_DIR, changed only as far as `include!` needs: the inner doc comments
 //! dropped, `main` left unused, the story's own file named by its full path,
 //! and the story crate's toolbar taken whole from its lib.rs.
@@ -10,7 +11,7 @@ fn main() {
     let kit = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap())
         .join("../../../../vendor/gpui-component")
         .canonicalize()
-        .expect("the submodule is checked out");
+        .expect("a gpui-kit checkout, see ../kit-shots.sh");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let read = |path: &str| {
         let path = kit.join(path);

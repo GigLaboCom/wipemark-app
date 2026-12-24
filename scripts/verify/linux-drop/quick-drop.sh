@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A file dropped on the main window on X11 lands on the first try, and a
 # dragged text lands as a text on the main window and on the panel — the live
-# check of the carried gpui-pre-linux fixes, on a virtual display only.
+# check of the carried gpui_platform_linux fixes, on a virtual display only.
 #
 # What it is for, and who asked
 #   Acceptance F9 (the owner, 2026-10-12): on Linux a file dragged onto a
@@ -9,7 +9,7 @@
 #   second. GPUI's X11 client (gpui-pre-linux 0.3.8) dropped an XdndDrop that
 #   arrived before the file list it had asked for, and the late list then
 #   left a stale drag behind — so the *second* drop landed, with whatever the
-#   first had carried. The fix is carried in vendor/gpui-pre-linux (D620–D623,
+#   first had carried. The fix is carried in vendor/gpui_platform_linux (D620–D623,
 #   dev/architecture/gpui-pin.md §2, dev/architecture/drag-and-drop.md).
 #   The unit tests hold the decision; this holds the whole road — a real X
 #   server, the real application, its queue — with the race made certain.
@@ -37,7 +37,7 @@
 #      person's own dconf database (D641; added 2026-10-12 with F15).
 #   2. Makes a scratch WIPEMARK_DATA_DIR with `ui.setup.done = true` (no
 #      walk-through over the window) and six small text files A–F.
-#   3. Starts the application with WIPEMARK_LOG=info,gpui_linux=debug and
+#   3. Starts the application with WIPEMARK_LOG=info,gpui_platform_linux=debug and
 #      waits for its "Wipemark" window and for XdndAware on it.
 #   4. Drags with xdnd-source.py, waiting after each for the queue's log line:
 #        a. A, --mode quick: XdndDrop before the file list (the race) —
@@ -156,7 +156,7 @@ unset WAYLAND_DISPLAY
 unset XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP DESKTOP_SESSION GNOME_SETUP_DISPLAY
 export XDG_CONFIG_HOME="$WORK/config"
 log="$WORK/app.log"
-WIPEMARK_DATA_DIR="$DATA" WIPEMARK_LOG="info,gpui_linux=debug,wipemark::drop=debug" \
+WIPEMARK_DATA_DIR="$DATA" WIPEMARK_LOG="info,gpui_platform_linux=debug,wipemark::drop=debug" \
     VK_ICD_FILENAMES="$VK_ICD" XDG_RUNTIME_DIR="$WORK/run" NO_AT_BRIDGE=1 \
     "$APP" >"$log" 2>&1 &
 app_pid=$!
@@ -346,7 +346,7 @@ if run o; then
 fi
 
 echo "--- GPUI's drag lines and ours"
-grep -E 'gpui_linux.*(Xdnd|SelectionNotify|dragged)|a drop (arrived|carried)|dragged text|queued count|dropped on the panel' "$log" \
+grep -E 'gpui_platform_linux.*(Xdnd|SelectionNotify|dragged)|a drop (arrived|carried)|dragged text|queued count|dropped on the panel' "$log" \
     | sed -E 's/^[0-9-]+ [0-9:.]+ +//' || true
 echo "quick-drop: all fifteen steps passed"
 INNER

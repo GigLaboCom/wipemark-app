@@ -21,7 +21,7 @@
 #     rust-toolchain.toml, crates/, apps/, manifests/, fixtures/) into
 #     <out>/src — the working tree's uncommitted changes are not in it.
 #  2. Drops `apps/wipemark-app` from the copy's workspace members: the window
-#     needs the GPUI submodule, the CLI does not.
+#     needs GPUI, the CLI does not.
 #  3. Appends every profile of the catalogue file to the copy's
 #     manifests/marks.v1.json (a profile id already there is a refusal) and
 #     copies every `.wma`/`.wml` beside the catalogue file into the copy's

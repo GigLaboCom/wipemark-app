@@ -12,7 +12,7 @@
 # What it does, step by step
 #   1. Builds `kit-shots/`, a crate of its own workspace (never built by the
 #      repository's) whose `build.rs` copies the example's and the story's
-#      sources out of `vendor/gpui-component` as this branch pins it — changed
+#      sources out of a gpui-kit checkout at `vendor/gpui-component` — changed
 #      only as `include!` needs — and whose `main.rs` opens them headless.
 #   2. The example at its own 900 × 560, wrapped (its default, padded level),
 #      again at 640 wide (every pair rewrapped, still level), and unwrapped:
@@ -32,15 +32,14 @@
 #
 # What it needs
 #   The example, which gpui-kit `main` does not have: #3466 brought it to
-#   `next`, and its successor on `main` (#4118) left it out. Since the
-#   submodule moved to `main` (2026-11-25) the build stops at `build.rs`
-#   reading `examples/editor_spacers`; it builds against a checkout of the
-#   submodule at the old pin (`61d62d50` or before), with `gpui_platform`
-#   in `kit-shots/Cargo.toml` at that pin's `gpui-pre` version (=0.3.12).
+#   `next`, and its successor on `main` (#4118) left it out. gpui-component
+#   comes from crates.io since D891, so the checkout is made by hand: a clone
+#   of longbridge/gpui-kit at `61d62d50` or before in `vendor/gpui-component`
+#   (removed after, this repository tracks none), with `gpui_platform` in
+#   `kit-shots/Cargo.toml` at that commit's `gpui-pre` version (=0.3.12).
 #   Then cargo and the Linux build packages `.github/workflows/gate.yml` installs;
 #   a Vulkan or GL driver wgpu can render with headless (lavapipe:
-#   mesa-vulkan-drivers); fonts (DejaVu in the container); the submodule
-#   checked out (`git submodule update --init`).
+#   mesa-vulkan-drivers); fonts (DejaVu in the container).
 #
 # What its output means
 #   PNGs in $OUT at scale 2, one line per picture. Wrapped, every pair of
