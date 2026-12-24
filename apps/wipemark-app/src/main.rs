@@ -1747,6 +1747,8 @@ fn main() -> std::process::ExitCode {
             integrate::start();
             // Must come before anything else touches a component or a theme.
             gpui_component::init(cx);
+            // Ctrl+V in the editors' menus, not Shift+Insert.
+            keys::show_the_known_editing_keys(cx);
             // Before the first window, and before the library looks for one
             // itself (D892).
             theme::keep_the_desktop_font(cx);
