@@ -401,14 +401,14 @@ fn names() -> Vec<(DisplayId, String)> {
     NSScreen::screens(mtm)
         .iter()
         .filter_map(|screen| {
-            // The same key `gpui_macos` maps an `NSScreen` back to a
+            // The same key `gpui_platform_macos` maps an `NSScreen` back to a
             // `CGDirectDisplayID` with — see `under_the_pointer`.
             let number: Retained<NSNumber> = screen
                 .deviceDescription()
                 .objectForKey(ns_string!("NSScreenNumber"))?
                 .downcast()
                 .ok()?;
-            // A `DisplayId` is a `u64` since gpui-pre; `gpui_macos` widens
+            // A `DisplayId` is a `u64` since gpui-pre; `gpui_platform_macos` widens
             // the `CGDirectDisplayID` the same way (`display.rs`, `id`).
             Some((
                 DisplayId::new(u64::from(number.unsignedIntValue())),
@@ -608,9 +608,9 @@ pub fn under_the_pointer(cx: &App) -> Option<Screen> {
             && pointer.y < frame.origin.y + frame.size.height
     })?;
 
-    // The same key `gpui_macos` reads to map an `NSScreen` back to a
+    // The same key `gpui_platform_macos` reads to map an `NSScreen` back to a
     // `CGDirectDisplayID`, which is what a `DisplayId` wraps — widened to
-    // the `u64` it holds since gpui-pre, as `gpui_macos` widens it.
+    // the `u64` it holds since gpui-pre, as `gpui_platform_macos` widens it.
     let number: Retained<NSNumber> = found
         .deviceDescription()
         .objectForKey(ns_string!("NSScreenNumber"))?

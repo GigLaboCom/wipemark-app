@@ -449,7 +449,7 @@ pub fn show(preferences: &Entity<Preferences>, cx: &mut App) {
 ///   user to whichever desktop they are on, and it can appear over a
 ///   full-screen application rather than switching away from one.
 /// * **The style mask.** GPUI builds it as `Titled | FullSizeContentView`
-///   for a window with no titlebar (`gpui_macos::window`), and adds
+///   for a window with no titlebar (`gpui_platform_macos::window`), and adds
 ///   `Resizable` only for one that *has* a titlebar. Both halves are
 ///   wrong for this window, and they are replaced rather than added to:
 ///   `Resizable` is what lets an edge be dragged, and dropping `Titled`

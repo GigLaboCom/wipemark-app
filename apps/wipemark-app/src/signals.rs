@@ -215,7 +215,7 @@ mod tests {
 
     /// D717: a signal handed over is said in the log, `quitting on SIGTERM`,
     /// and quits on the GPUI thread — once per signal, and never without
-    /// one. The test platform's `App::quit` does nothing (`gpui-pre`'s
+    /// one. The test platform's `App::quit` does nothing (`gpui`'s
     /// `platform/test/platform.rs`), so no `on_app_quit` handler can be seen
     /// to run here: the quit is a recorder, and `quit_on_signals` hands in
     /// `App::quit`, the call the tray's Quit makes. The live check —

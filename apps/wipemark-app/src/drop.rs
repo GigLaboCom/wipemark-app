@@ -26,7 +26,7 @@
 //! refuses anything that is not a file (see that module for the line
 //! that does it). Everywhere else, GPUI's [`ExternalPaths`] drag is all
 //! there is, and it carries files — on Linux a dragged text too, which the
-//! carried `gpui-pre-linux` hands over as a private drop file and
+//! carried `gpui_platform_linux` hands over as a private drop file and
 //! [`handed_of`] reads back as the text it is (F15, D653).
 //!
 //! So both are wired, and only one of them fires: a window whose
@@ -390,7 +390,7 @@ pub fn overlay(catcher: &Entity<Catcher>, cx: &App) -> AnyElement {
 /// What GPUI's own drop handed over, as this application takes it.
 ///
 /// A path is a file the person dropped — except on Linux, where the
-/// carried `gpui-pre-linux` hands a dragged *text* over as a file of its
+/// carried `gpui_platform_linux` hands a dragged *text* over as a file of its
 /// own in a private drop directory, because GPUI's drop carries paths and
 /// nothing else (acceptance F15, D653). Such a path is not a file anybody
 /// chose: it is read as the text it holds, removed at once, and lands as a
@@ -407,9 +407,9 @@ fn handed_of(paths: &ExternalPaths) -> Vec<Handed> {
 }
 
 /// The application's half of a dragged text on Linux: where the carried
-/// `gpui-pre-linux` writes it, and the reading back.
+/// `gpui_platform_linux` writes it, and the reading back.
 ///
-/// The directory is the one `vendor/gpui-pre-linux/src/linux/platform.rs`
+/// The directory is the one `vendor/gpui_platform_linux/src/linux/platform.rs`
 /// (`dropped_text_dir`) writes to, by the same rule: `wipemark-dropped-text`
 /// under an absolute `$XDG_RUNTIME_DIR`, else `wipemark-dropped-text-<uid>`
 /// under the temporary directory. The two cannot share code — one is
