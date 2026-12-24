@@ -26,15 +26,7 @@ Wipemark is built on [GPUI](https://github.com/zed-industries/zed) and on
 [GPUI Kit](https://github.com/longbridge/gpui-kit)'s component layer,
 gpui-component. We do not fork GPUI. A change to GPUI's core or to a
 component goes upstream, as a pull request there, and comes back here
-through a new snapshot.
-
-**The submodule.** `vendor/gpui-component` is a git submodule. Run both
-commands after every clone and every submodule update:
-
-```sh
-git submodule sync --recursive      # picks up a moved URL in .gitmodules
-git submodule update --init --recursive
-```
+through a new release.
 
 **The pre-commit hook.** Run `scripts/install-hooks.sh` once per clone: it
 points git at `.githooks/`, whose `pre-commit` scans the staged changes for
@@ -43,33 +35,28 @@ and `.gitleaks.toml`, and stops a commit that carries one. Without gitleaks
 installed it only warns; CI scans the whole history with the same config
 either way.
 
-`sync` matters because the URL has moved more than once. Today it points at
-upstream **`longbridge/gpui-kit`**, branch `main`, at one commit — today the
-release `v0.13.0`: every pull request of ours is merged there. Nothing of ours is carried in it.
-[dev/architecture/gpui-pin.md](dev/architecture/gpui-pin.md) has every
-move and why.
+**Both come from crates.io**: gpui-component as gpui-kit releases it
+(`=1.1.0` today; every pull request of ours is merged there, nothing of ours
+is carried in it), and Zed's official GPUI crates at **exactly** the version
+that release asks for (`=0.3.0` today). The root `Cargo.toml` pins both, so
+the graph holds one GPUI by construction. `scripts/check-gpui-pin.sh` is the
+gate, and CI runs it: exact pins, one copy of each `gpui*` crate in the lock,
+no git source. [dev/architecture/gpui-pin.md](dev/architecture/gpui-pin.md)
+has every move and why.
 
-**GPUI itself** comes from crates.io: the **`gpui-pre`** snapshots of Zed's
-GPUI crates that gpui-kit's maintainer publishes, at **exactly** the version
-the component's manifest pins (`=0.3.16` today). The root `Cargo.toml` pins
-the same exact versions, so the graph holds one GPUI by construction.
-`scripts/check-gpui-pin.sh` is the gate, and CI runs it: exact pins, equal
-to the component's, one copy of each `gpui-pre*` crate in the lock, no zed
-git source.
-
-**One crate is carried:** `gpui-pre-linux`, as `vendor/gpui-pre-linux`, the
-published crate plus `vendor/gpui-pre-linux.patch`. The patch keeps a file
-dropped early from being lost on X11 and Wayland, takes a dragged text, and
-writes a picture put on the clipboard as a picture. The check script fails on
+**One crate is carried:** `gpui_platform_linux`, as
+`vendor/gpui_platform_linux`, the published crate plus
+`vendor/gpui_platform_linux.patch`. The patch keeps a file dropped early
+from being lost on X11 and Wayland, takes a dragged text, and writes a
+picture put on the clipboard as a picture. The check script fails on
 anything else in that directory.
 
-**Bumping GPUI** is one sitting: move the submodule to the gpui-kit commit
-that takes the new snapshot, set the root `Cargo.toml`'s `gpui-pre`
-versions to exactly what that commit pins, then run
-`scripts/check-gpui-pin.sh`, which also says whether the new snapshot still
-holds the upstream X11 fixes, and every gate. A snapshot may need a newer
-Rust than `rust-toolchain.toml` pins. Bump heretic-amuse-merge too while
-the two applications share code.
+**Bumping GPUI** is one sitting: set gpui-kit's new version in the root
+`Cargo.toml`, GPUI's to exactly what that release asks for, put the carried
+crate on the new one, then run `scripts/check-gpui-pin.sh`, which also says
+whether the new GPUI still holds the upstream X11 fixes, and every gate. A
+new version may need a newer Rust than `rust-toolchain.toml` pins. Bump
+heretic-amuse-merge too while the two applications share code.
 
 **A pull request to an upstream project** (gpui-kit, zed, zune-image)
 comes from a personal fork, with "Allow edits from maintainers" on. A
@@ -149,8 +136,8 @@ engine's features, the run flags and the environment variables.
 ### Before you push
 
 ```sh
-# nightly: rustfmt.toml uses unstable options. Not `cargo fmt --all`, which
-# would reformat the vendored gpui-component, upstream's code.
+# nightly: rustfmt.toml uses unstable options. Not `cargo fmt --all`: what is
+# under vendor/ is upstream's code.
 rustup run nightly rustfmt --edition 2021 --check $(find crates apps -name '*.rs')
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
@@ -223,8 +210,8 @@ it catches that a test could have caught belongs in a test afterwards.
 The windows follow gpui-component's conventions, which come from macOS
 and Windows controls. When you design or change a window, read:
 
-- gpui-kit's [Design Guides](vendor/gpui-component/website/docs/design-guides.md)
-  and [Coding Guides](vendor/gpui-component/website/docs/coding-guides.md)
+- gpui-kit's [Design Guides](https://gpui-kit.com/docs/design-guides)
+  and [Coding Guides](https://gpui-kit.com/docs/coding-guides)
 - [Apple Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/)
 - [GNOME Human Interface Guidelines](https://developer.gnome.org/hig/)
 

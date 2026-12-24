@@ -1,4 +1,4 @@
-// Modified by GigLabo and Denis Esakov, 2026-10-12, 2026-10-16 and 2026-11-18: a file dropped before its file list is read is delivered, not lost; a dragged text is delivered as a private drop file; a refused type falls back to the next, and the drop is placed where XdndPosition says; a picture written to the clipboard is offered as that picture; the desktop's button layout reaches the windows outside the client's borrow (vendor/gpui-pre-linux.patch).
+// Modified by GigLabo and Denis Esakov, 2026-10-12, 2026-10-16 and 2026-11-18: a file dropped before its file list is read is delivered, not lost; a dragged text is delivered as a private drop file; a refused type falls back to the next, and the drop is placed where XdndPosition says; a picture written to the clipboard is offered as that picture; the desktop's button layout reaches the windows outside the client's borrow (vendor/gpui_platform_linux.patch).
 use anyhow::{Context as _, anyhow};
 use ashpd::WindowIdentifier;
 use calloop::{
@@ -69,7 +69,7 @@ use gpui::{
     RequestFrameOptions, ScrollDelta, Size, TouchPhase, WindowButtonLayout, WindowParams,
     WindowVisibility, point, px,
 };
-use gpui_wgpu::{CompositorGpuHint, GpuContext};
+use gpui_renderer_wgpu::{CompositorGpuHint, GpuContext};
 
 /// Value for DeviceId parameters which selects all devices.
 pub(crate) const XINPUT_ALL_DEVICES: xinput::DeviceId = 0;

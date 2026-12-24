@@ -113,9 +113,9 @@ wipemark-log.workspace = true
 rust-embed = { version = "8", features = ["interpolate-folder-path", "include-exclude"] }
 # `RootPlugin`, which gpui-component does not re-export: the plugin that
 # tells GPUI the pointer has left a window, in every window (src/hover.rs,
-# D795). The tests read `gpui_base::POPUP_PRIORITY` through it as well —
-# the gate on `dialog::MODAL_PRIORITY`. Already in the tree through
-# gpui-component, at the same path.
+# D795). And the priorities its overlays are painted at, which
+# `dialog::MODAL_PRIORITY` stays over (src/dialog.rs). Already in the tree
+# through gpui-component, at the same version.
 gpui-base.workspace = true
 
 [dev-dependencies]
@@ -134,10 +134,10 @@ gpui_platform = { workspace = true, features = ["test-support"] }
 wipemark-update = { workspace = true, features = ["test-support"] }
 
 # The text system of the headless frames on macOS (src/footage.rs, D848):
-# CoreText through gpui-pre-apple, which `MacPlatform` builds only on the
-# main thread, built on the test's thread instead.
+# CoreText through gpui_platform_apple, which `MacPlatform` builds only on
+# the main thread, built on the test's thread instead.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-gpui_apple = { workspace = true, features = ["font-kit"] }
+gpui_platform_apple = { workspace = true, features = ["font-kit"] }
 
 # macOS-only, and these are affordances rather than features: the Dock
 # icon of an unbundled dev build (src/dock_icon.rs), the window moves and
@@ -234,7 +234,7 @@ uuid = { version = "1", features = ["v5"] }
 
 # The Windows icon and version resource (build.rs, `windows_resources`):
 # compiles an `.rc` with the Windows SDK's `rc.exe` and links it into the
-# binary. Already built on every platform as gpui-pre's own build
+# binary. Already built on every platform as gpui's own build
 # dependency (its default `windows-manifest`), at this version, so the
 # lock gains an edge and no crate; off Windows the script never calls it.
 [build-dependencies]

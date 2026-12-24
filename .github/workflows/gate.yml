@@ -93,27 +93,15 @@ jobs:
           df -h /
 
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      # The component (upstream gpui-kit, branch `next`) is a submodule;
-      # `sync` first, because a cached checkout keeps the URL it was cloned
-      # with and the submodule moved to longbridge/gpui-kit on 2026-10-07.
-      - name: Submodule
-        run: |
-          git submodule sync --recursive
-          git submodule update --init --recursive
-          git -C vendor/gpui-component log --oneline -1
 
       - name: Dependency direction
         run: scripts/check-dep-direction.sh
 
-      # One GPUI: `gpui-pre` at the component's exact version, once in the
-      # lock, all from crates.io but the carried gpui-pre-linux (the
-      # published crate plus vendor/gpui-pre-linux.patch, nothing else), no
-      # zed git source — and the resolved
-      # sources still carrying the upstream X11 fixes the windows rely on
-      # (#62081, #61789). Replaces the retired pin script.
+      # One GPUI: `gpui` at the component's exact version, once in the lock,
+      # all from crates.io but the carried gpui_platform_linux (the
+      # published crate plus vendor/gpui_platform_linux.patch, nothing
+      # else), no git source — and the resolved sources still carrying the
+      # upstream X11 fixes the windows rely on (#62081, #61789).
       - name: GPUI pin
         run: scripts/check-gpui-pin.sh
 
@@ -131,8 +119,8 @@ jobs:
           # Nightly for rustfmt only: rustfmt.toml uses unstable options.
           rustup toolchain install nightly --component rustfmt --profile minimal
 
-      # Not `cargo fmt --all`: that reaches into vendor/gpui-component,
-      # which is upstream's code formatted to upstream's rules.
+      # Not `cargo fmt --all`: what is under vendor/ is upstream's code,
+      # formatted to upstream's rules.
       - name: rustfmt (nightly)
         run: rustup run nightly rustfmt --edition 2021 --check $(find crates apps -name '*.rs')
 
@@ -160,11 +148,11 @@ jobs:
       - name: test
         run: cargo test --workspace --locked
 
-      # The carried gpui-pre-linux (vendor/gpui-pre-linux, D620) is not a
+      # The carried gpui_platform_linux (vendor/, D620) is not a
       # workspace member, so `--workspace` does not run its tests — among
       # them the drop-before-the-file-list ones the carried patch adds.
-      - name: test (carried gpui-pre-linux)
-        run: cargo test -p gpui-pre-linux --locked
+      - name: test (carried gpui_platform_linux)
+        run: cargo test -p gpui_platform_linux --locked
 
       - name: check --no-default-features
         run: cargo check --workspace --no-default-features --locked
@@ -224,15 +212,6 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      # The workspace manifest names the submodule's crates, so cargo
-      # needs it checked out even for `-p wipemark-llama`.
-      - name: Submodule
-        run: |
-          git submodule sync --recursive
-          git submodule update --init --recursive
 
       - name: Toolchain
         run: |
@@ -271,13 +250,6 @@ jobs:
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Submodule
-        run: |
-          git submodule sync --recursive
-          git submodule update --init --recursive
 
       - name: Toolchain
         run: |
@@ -361,13 +333,6 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Submodule
-        run: |
-          git submodule sync --recursive
-          git submodule update --init --recursive
 
       - name: Toolchain
         run: |

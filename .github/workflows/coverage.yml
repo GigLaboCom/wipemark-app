@@ -20,8 +20,8 @@
 #
 # What: the workspace tests (`cargo test --workspace`'s set, less the
 # tests heavy under coverage, below) once, under LLVM's source-based
-# coverage via cargo-llvm-cov, with the vendored gpui-component left out of
-# the figures. No threshold and no failure on a low figure: it reports. No
+# coverage via cargo-llvm-cov, with the carried GPUI crate left out of the
+# figures. No threshold and no failure on a low figure: it reports. No
 # external service and no token: the figures stay in the run.
 #
 # What it leaves out, and why (D805–D807, the owner, 2026-10-17): the
@@ -127,17 +127,6 @@ jobs:
           df -h /
 
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      # As in gate.yml: must precede every cargo command. `sync` first,
-      # because a cached checkout keeps the URL it was cloned with and the
-      # submodule moved to longbridge/gpui-kit on 2026-10-07. Nothing pins
-      # any more: GPUI is gpui-pre from crates.io (dev/architecture/gpui-pin.md).
-      - name: Submodule
-        run: |
-          git submodule sync --recursive
-          git submodule update --init --recursive
 
       - name: Toolchain
         run: |

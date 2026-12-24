@@ -2,8 +2,7 @@
 # Only the workspace root has a target/; the leading slash keeps a
 # future crate or directory literally named `target` trackable.
 /target/
-# The vendored submodule builds into its own target/ when examples are
-# run from inside it.
+# A cargo run from inside a carried crate builds into its own target/.
 /vendor/*/target/
 
 # rustfmt / rustc leftovers
@@ -11,7 +10,7 @@
 *.pdb
 
 # Cargo.lock IS committed. This workspace ships binaries (wipemark,
-# wipemark-cli) and pins gpui by git rev — a reproducible resolve is the
+# wipemark-cli) and pins gpui exactly — a reproducible resolve is the
 # whole point. Only the backup file cargo writes on `cargo update` is
 # ignored.
 Cargo.lock.bak
@@ -107,8 +106,7 @@ Thumbs.db
 # ── Scratch clones / upstream reference checkouts ────────────────────
 # Third-party repositories cloned for reference (e.g. the
 # watermarks-remover survey in dev/sdd/). Read-only, never vendored:
-# vendoring goes through .gitmodules so the rev is pinned and the
-# licence is recorded in NOTICE.
+# what is under vendor/ is pinned by a gate and named in NOTICE.
 /tmp/
 
 # ── The Grok chain (scripts/grok/run.sh, E12-R close-out) ──────────────

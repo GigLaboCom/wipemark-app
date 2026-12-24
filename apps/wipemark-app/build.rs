@@ -276,12 +276,12 @@ fn llama_rpath() {
 /// On Windows, the executable's icon and its version resource.
 ///
 /// GPUI's Windows backend gives every window the icon resource with id 1 of
-/// the running module (`load_icon` in gpui-pre-windows), and Explorer,
+/// the running module (`load_icon` in gpui_platform_windows), and Explorer,
 /// the taskbar and Alt+Tab show the same one; without it they show the
 /// blank default. `VERSIONINFO` is what Explorer's Details tab, the
 /// installer and Windows' own crash reports read the name and version
 /// from. GPUI's own resource file already carries the manifest
-/// (PerMonitorV2, gpui-pre's `windows-manifest`), so this one has none.
+/// (PerMonitorV2, gpui's `windows-manifest`), so this one has none.
 ///
 /// The `.rc` is written into `OUT_DIR` with the version of this build, so
 /// nothing in the tree has to be edited when the version moves.

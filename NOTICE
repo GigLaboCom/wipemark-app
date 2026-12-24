@@ -52,11 +52,11 @@ UI framework
 * GPUI — https://github.com/zed-industries/zed
   Copyright Zed Industries, Inc.
   Licensed under the Apache License, Version 2.0.
-  Consumed as the `gpui-pre` snapshots of its crates on crates.io, pinned
-  to one exact version in the workspace Cargo.toml.
-  One of them, `gpui-pre-linux` 0.3.16, is carried modified under
-  `vendor/gpui-pre-linux/`: the published crate with
-  `vendor/gpui-pre-linux.patch` applied, which changes
+  Consumed as its crates on crates.io, pinned to one exact version in the
+  workspace Cargo.toml.
+  One of them, `gpui_platform_linux` 0.3.0, is carried modified under
+  `vendor/gpui_platform_linux/`: the published crate with
+  `vendor/gpui_platform_linux.patch` applied, which changes
   `src/linux/x11/client.rs`, `src/linux/x11/clipboard.rs`,
   `src/linux/wayland/client.rs`, `src/linux/wayland/clipboard.rs` and
   `src/linux/platform.rs` so that a
@@ -68,10 +68,12 @@ UI framework
   licence file, `LICENSE-APACHE`, is kept in that directory as
   published.
 
-* gpui-component — https://github.com/longbridge/gpui-component
+* gpui-component — https://github.com/longbridge/gpui-kit
   Copyright longbridge contributors and huacnlee.
   Licensed under the Apache License, Version 2.0.
-  Vendored as a submodule under `vendor/gpui-component/`.
+  Consumed as the released crates on crates.io (`gpui-component`,
+  `gpui-base` and what they bring), pinned to one exact version in the
+  workspace Cargo.toml.
 
 ------------------------------------------------------------------------
 Unicode Character Database

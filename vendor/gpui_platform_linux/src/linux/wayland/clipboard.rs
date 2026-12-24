@@ -1,4 +1,4 @@
-// Modified by GigLabo and Denis Esakov, 2026-10-12 and 2026-10-16: a drag reads which types its offer has; a picture written to the clipboard is sent as that picture (vendor/gpui-pre-linux.patch).
+// Modified by GigLabo and Denis Esakov, 2026-10-12 and 2026-10-16: a drag reads which types its offer has; a picture written to the clipboard is sent as that picture (vendor/gpui_platform_linux.patch).
 use std::{
     fs::File,
     io::{ErrorKind, Write},
