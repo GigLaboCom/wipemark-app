@@ -1,7 +1,7 @@
 # The harness `../kit-shots.sh` builds and runs: gpui-kit's editor gutter menu
 # example drawn into PNGs with no display. `kit-shots.sh` writes Cargo.toml
-# from this file with @KIT@ set to the gpui-kit checkout to draw, because the
-# submodule does not hold the example yet. Its own workspace, so the
+# from this file with @KIT@ set to the gpui-kit checkout to draw, because no
+# release holds the example yet. Its own workspace, so the
 # repository's never builds it; no part of the product.
 [package]
 name = "gutter-menu-shots"

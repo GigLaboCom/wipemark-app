@@ -7295,7 +7295,7 @@ impl SettingsView {
     /// testing alike, and a click then reaches through the backdrop to
     /// the page behind an open dialog — precisely the thing a backdrop
     /// exists to stop. (Under the old fork the `Sidebar` deferred and did
-    /// exactly that; in gpui-kit `next` it does not, and the library's
+    /// exactly that; in gpui-kit it does not, and the library's
     /// popups, toasts and tooltips are what is left.) Confirm is painted
     /// over all of those, [`crate::dialog::MODAL_PRIORITY`]; Naming under the
     /// popups, [`crate::dialog::FIELD_MODAL_PRIORITY`], because its name field's

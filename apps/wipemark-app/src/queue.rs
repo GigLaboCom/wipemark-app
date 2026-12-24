@@ -3782,7 +3782,7 @@ impl Render for Queue {
         // header and every row's own list, and here they cannot part. The
         // table is the window's width, or every column at its least when
         // that is wider (D812); then a trackpad's sideways swipe, Shift and
-        // the wheel — a turn on X by the time GPUI has it: `gpui-pre-linux`
+        // the wheel — a turn on X by the time GPUI has it: `gpui_platform_linux`
         // swaps it on X11 and Wayland, macOS before AppKit — and the bar
         // along the bottom move it. Sideways only: the wheel stays the
         // rows'. The filter bar and the footer are outside it and never

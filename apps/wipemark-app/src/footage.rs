@@ -5,10 +5,10 @@
 //!
 //! On macOS `MacPlatform::new` refuses any thread but the process's main
 //! one, and libtest runs every test on a thread of its own, so the text
-//! system is built directly: gpui-pre-apple's `AppleTextSystem` (CoreText),
-//! exported since gpui-pre 0.3.12. Elsewhere it is the platform's own, as
-//! before. The renderer is `current_headless_renderer` everywhere: Metal
-//! into an offscreen texture on macOS, wgpu on Linux.
+//! system is built directly: gpui_platform_apple's `AppleTextSystem`
+//! (CoreText). Elsewhere it is the platform's own, as before. The renderer
+//! is `current_headless_renderer` everywhere: Metal into an offscreen
+//! texture on macOS, wgpu on Linux.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -26,7 +26,7 @@ use serde_json::{json, Map, Value};
 pub(crate) fn text_system() -> Arc<dyn gpui::PlatformTextSystem> {
     #[cfg(target_os = "macos")]
     {
-        Arc::new(gpui_apple::AppleTextSystem::new())
+        Arc::new(gpui_platform_apple::AppleTextSystem::new())
     }
     #[cfg(not(target_os = "macos"))]
     {

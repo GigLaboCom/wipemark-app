@@ -44,23 +44,16 @@ variables:
     CARGO_TARGET_DIR: /cache/wipemark/target
 
 steps:
-  # ── 0. The submodule, and the one-GPUI check ─────────────────────────
-  # gpui-component (upstream gpui-kit, branch `next`) takes GPUI from the
-  # `gpui-pre` snapshots at an exact version, as the workspace does; the
-  # check is that the two agree, the lock holds one of each snapshot
-  # crate, all from crates.io and no zed git source, and the resolved
-  # sources still carry the upstream X11 fixes the windows rely on
-  # (#62081, #61789). It replaces the retired pin script.
-  - name: submodule
+  # ── 0. The one-GPUI check ────────────────────────────────────────────
+  # gpui-component takes GPUI at an exact version, as the workspace does;
+  # the check is that the two agree, the lock holds one of each GPUI crate,
+  # all from crates.io but the carried one and no git source, and the
+  # resolved sources still carry the upstream X11 fixes the windows rely on
+  # (#62081, #61789).
+  - name: gpui-pin
     image: *rust_image
     environment: *ci_env
     commands:
-      # sync first: a cached checkout keeps the submodule URL it was
-      # cloned with, and the submodule moved to longbridge/gpui-kit on
-      # 2026-10-07.
-      - git submodule sync --recursive
-      - git submodule update --init --recursive
-      - git -C vendor/gpui-component log --oneline -1
       - scripts/check-gpui-pin.sh
 
   # ── 1. Structure. Runs first because it is instant and it catches the
@@ -80,9 +73,9 @@ steps:
     environment: *ci_env
     commands:
       - rustup toolchain install nightly --component rustfmt --profile minimal
-      # Not `cargo fmt --all`: it reaches into vendor/gpui-component,
-      # which is upstream's code formatted to upstream's rules and is
-      # not ours to reformat. rustfmt still reads our rustfmt.toml.
+      # Not `cargo fmt --all`: what is under vendor/ is upstream's code,
+      # formatted to upstream's rules and not ours to reformat. rustfmt
+      # still reads our rustfmt.toml.
       - rustup run nightly rustfmt --edition 2021 --check $(find crates apps -name '*.rs')
 
   # ── 3. System libraries GPUI needs on Linux. Same list as
@@ -102,7 +95,7 @@ steps:
   - name: clippy
     image: *rust_image
     environment: *ci_env
-    depends_on: [submodule, deps, fmt, structure]
+    depends_on: [gpui-pin, deps, fmt, structure]
     commands:
       - cargo clippy --workspace --all-targets --locked -- -D warnings
 
@@ -112,10 +105,10 @@ steps:
     depends_on: [clippy]
     commands:
       - cargo test --workspace --locked
-      # The carried gpui-pre-linux (vendor/gpui-pre-linux, D620) is not a
-      # workspace member: its tests, the carried patch's among them, run
-      # only when asked for by name.
-      - cargo test -p gpui-pre-linux --locked
+      # The carried gpui_platform_linux (vendor/, D620) is not a workspace
+      # member: its tests, the carried patch's among them, run only when
+      # asked for by name.
+      - cargo test -p gpui_platform_linux --locked
       # The local engine's tests over the shim (no C++ toolchain): the
       # workspace test does not enable `local-llama`, so without this line
       # its refusals are never run in CI.

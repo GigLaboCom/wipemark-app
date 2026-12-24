@@ -9,7 +9,7 @@
 //!
 //! GPUI accepts **files** and nothing else. Its macOS window registers
 //! for exactly one pasteboard type — `NSFilenamesPboardType`,
-//! `gpui_macos::window` — and its `draggingEntered:` answers
+//! `gpui_platform_macos::window` — and its `draggingEntered:` answers
 //! `NSDragOperationNone` for any drag whose pasteboard has no filenames
 //! on it. So text dragged out of a browser, or an image dragged out of
 //! a chat window, is refused by AppKit before a single GPUI event is

@@ -1,4 +1,4 @@
-// Modified by GigLabo and Denis Esakov, 2026-10-16: a picture written to the clipboard is offered under its own type (vendor/gpui-pre-linux.patch).
+// Modified by GigLabo and Denis Esakov, 2026-10-16: a picture written to the clipboard is offered under its own type (vendor/gpui_platform_linux.patch).
 /*
  * Copyright 2022 - 2025 Zed Industries, Inc.
  * License: Apache-2.0

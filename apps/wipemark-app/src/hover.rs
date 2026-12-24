@@ -5,19 +5,20 @@
 //! up after the pointer had left its control, until something else
 //! happened. Two causes, neither of them ours, and both handled here.
 //!
-//! **The pointer leaving a window (D795).** GPUI 0.3.8 takes the pointer's
-//! position from every move, press and scroll, and from `MouseExited` it
-//! takes only the modifiers (`gpui-pre` `window.rs:5499`): the window goes
-//! on believing the pointer stands where it last moved inside it. On macOS
+//! **The pointer leaving a window (D795).** GPUI 0.3.0, like the snapshots
+//! before it, takes the pointer's position from every move, press and
+//! scroll, and from `MouseExited` it takes only the modifiers (`gpui`
+//! `window.rs:6649`): the window goes on believing the pointer stands where
+//! it last moved inside it. On macOS
 //! the last move inside is followed by `mouseExited:` and nothing else —
 //! the view's tracking area reports moves only within its own rectangle
-//! (`gpui-pre-macos` `window.rs:2488`) — so a pointer that leaves across a
+//! (`gpui_platform_macos` `window.rs:2803`) — so a pointer that leaves across a
 //! control, or quickly past one near an edge, leaves that control hovered.
 //! GPUI's own tooltip listens to moves, presses and scrolls only
-//! (`div.rs:3712`) and stays. gpui-component's is told by `on_hover`, which
-//! does hear the exit (`div.rs:3178`) — and the next frame undoes it: the
-//! hover is checked again as the element is painted (`div.rs:3154`)
-//! against a hit test made from the stale position (`window.rs:3616`), the
+//! (`div.rs:3852`) and stays. gpui-component's is told by `on_hover`, which
+//! does hear the exit (`div.rs:3300`) — and the next frame undoes it: the
+//! hover is checked again as the element is painted (`div.rs:3276`)
+//! against a hit test made from the stale position (`window.rs:4526`), the
 //! control is hovered again, and the tooltip comes back. [`init`] puts
 //! [`Edge`] in every window built after it, as a `Root` plugin: an exit
 //! with no button held becomes a move to just outside the window, so GPUI
@@ -25,16 +26,18 @@
 //! is a drag, and the platform keeps sending its moves.
 //!
 //! **A control that goes away under the pointer (D796).** gpui-component's
-//! `Button::tooltip` hands the tooltip to one overlay per window, and only
-//! the control's own hover-out or a press on it takes it down
-//! (`tooltip.rs:247`; the overlay, gpui-base `tooltip.rs:177`). A control
-//! that is no longer painted sends neither — the toolbar's Pause as the
-//! queue drains, a row scrolled out of its list, the panel's Clean as the
-//! panel clears — and its tooltip stays where the control was, until
-//! another tooltip or a press. GPUI's own tooltip is registered by the
-//! element each frame it is painted, and goes with it. [`Tip`] attaches
-//! that one, with gpui-component's look; nothing here calls `tooltip(…)`
-//! (`every_tooltip_is_attached_through_tip`).
+//! `Button::tooltip` hands the tooltip to one overlay per window, and in
+//! 0.8, where this was found, only the control's own hover-out or a press
+//! on it took it down. A control that is no longer painted sends neither —
+//! the toolbar's Pause as the queue drains, a row scrolled out of its list,
+//! the panel's Clean as the panel clears — and its tooltip stayed where the
+//! control was, until another tooltip or a press. GPUI's own tooltip is
+//! registered by the element each frame it is painted, and goes with it.
+//! [`Tip`] attaches that one, with gpui-component's look; nothing here calls
+//! `tooltip(…)` (`every_tooltip_is_attached_through_tip`). gpui-component
+//! 1.1 ties its tooltip to the control too (`managed_tooltip_with`,
+//! `tooltip.rs`), so what [`Tip`] still decides is where a tooltip stands:
+//! at the pointer, not beside the control.
 //!
 //! The write-up for upstream, with a reproduction of each, is
 //! `dev/architecture/gpui-pin.md`, "The pointer leaving a window, and

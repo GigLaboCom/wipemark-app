@@ -4684,6 +4684,7 @@ mod tests {
     fn theme_in(mode: gpui_component::ThemeMode, cx: &TestAppContext) -> Theme {
         cx.update(|cx| {
             gpui_component::init(cx);
+            crate::theme::keep_the_editors_ground(cx);
             Theme::change(mode, None, cx);
             cx.theme().clone()
         })

@@ -17,7 +17,7 @@
 #      the walk-through overlay does not open), never the real one.
 #   3. Dumps the root window (`xwd -root`) as the "before" picture.
 #   4. Starts $APP with RUST_BACKTRACE=1 and a verbose WIPEMARK_LOG
-#      (gpui_linux, gpui_wgpu, wgpu_hal at debug), DBUS_SESSION_BUS_ADDRESS
+#      (gpui_platform_linux, gpui_renderer_wgpu, wgpu_hal at debug), DBUS_SESSION_BUS_ADDRESS
 #      from $APP_DBUS when set (unset = the real session bus, i.e. the
 #      desktop portal answers, which is the owner's case).
 #   5. Polls `xwininfo -root -tree` for the window titled "Wipemark", then
@@ -79,7 +79,7 @@ PY
 xwd -root -silent -out "$WORK/before.xwd"
 
 ENVS=(WIPEMARK_DATA_DIR="$DATA" RUST_BACKTRACE=1
-      WIPEMARK_LOG="info,gpui_linux=debug,gpui_wgpu=debug,wgpu_hal=info,wipemark=debug")
+      WIPEMARK_LOG="info,gpui_platform_linux=debug,gpui_renderer_wgpu=debug,wgpu_hal=info,wipemark=debug")
 [ -n "${APP_DBUS:-}" ] && ENVS+=(DBUS_SESSION_BUS_ADDRESS="$APP_DBUS")
 t0=$(date +%s.%N)
 env "${ENVS[@]}" "$APP" >"$WORK/stdout.log" 2>&1 &

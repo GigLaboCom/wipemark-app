@@ -176,6 +176,7 @@ fn bench(grain: Grain, css: Size<Pixels>, active: bool) -> Bench {
 
     let mut cx = crate::footage::context();
     cx.update(gpui_component::init);
+    cx.update(crate::theme::keep_the_editors_ground);
     cx.update(crate::hover::init);
     cx.update(super::init);
     cx.update(crate::dialog::init);

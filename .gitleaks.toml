@@ -13,15 +13,12 @@ title = "Wipemark gitleaks config"
 useDefault = true
 
 [allowlist]
-  description = "Allow build output, upstream's submodule and Watchword key names"
+  description = "Allow build output and Watchword key names"
 
   paths = [
     # cargo's build output: compiled metadata of third-party crates, never
     # committed. Only `gitleaks dir` over a working tree reaches it.
     '''(^|/)target/''',
-    # The gpui-kit submodule is upstream's code and is not in this
-    # repository's history; its website shows an `api_key = "…"` example.
-    '''^vendor/gpui-component/''',
   ]
 
   # A corpus manifest names the Watchword key its stored ZIP is under

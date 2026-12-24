@@ -35,15 +35,15 @@ anything else: Pro Solid is the same artwork under a different
 licence, and the comment is the only thing in the file that tells the
 two apart.
 
-Two filenames depart from the corpus. `close.svg` carries the content
+Some filenames depart from the corpus. `close.svg` carries the content
 of FA `xmark.svg`: `IconName::Close` is the affordance *dismiss this
 UI* and `IconName::Xmark` is the action *reject this change*; they
 render identically today, and separating them now means the day they
 diverge is a one-file edit rather than a call-site audit. `eye-off.svg`
 is FA's `eye-slash.svg` under the name `gpui_component` asks for, and
-`case-sensitive.svg` and `replace.svg` — FA's `font.svg` and
-`arrow-right-arrow-left.svg` — are the same arrangement for the two
-toggles of the editor's search panel.
+`case-sensitive.svg`, `whole-word.svg` and `replace.svg` — FA's
+`font.svg`, `underline.svg` and `arrow-right-arrow-left.svg` — are the
+same arrangement for the three toggles of the editor's search panel.
 
 ## Adding one
 
@@ -51,7 +51,7 @@ toggles of the editor's search panel.
 scripts/promote-icon.sh broom     # -> broom.svg, IconName::Broom
 ```
 
-The set is deliberately small — sixty-one glyphs, each mapped to a
+The set is deliberately small — sixty-two glyphs, each mapped to a
 surface that E6–E9 actually builds. Promote a new one when a surface
 needs it, not in anticipation. The script finds the corpus (a pulled
 `dev-staging/`, a `--from` path, `$WIPEMARK_FA_CORPUS`, or another

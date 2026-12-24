@@ -13,8 +13,8 @@
 #
 # What it does, step by step
 #   1. Copies `kit-shots/` into $CARGO_TARGET_DIR/gutter-menu-shots-src with
-#      Cargo.toml written from Cargo.toml.in, the kit path set to $KIT (the
-#      submodule does not hold the example yet).
+#      Cargo.toml written from Cargo.toml.in, the kit path set to $KIT (no
+#      release holds the example yet).
 #   2. Opens `examples/editor_gutter_menu` at its own 720 × 520, selects
 #      "quick brown fox" on line 13, and right-clicks line 6's number:
 #      `gutter-menu-on-a-line-number.png`.

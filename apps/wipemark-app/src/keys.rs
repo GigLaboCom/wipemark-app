@@ -26,6 +26,7 @@ use gpui::{
     div, relative, Action, App, Half as _, KeyBinding, KeyBindingContextPredicate, Keystroke,
     Modifiers, SharedString, Window,
 };
+use gpui_component::input::{Copy, Cut, Paste};
 use gpui_component::kbd::Kbd;
 use gpui_component::ActiveTheme;
 
@@ -45,6 +46,21 @@ pub fn binding(keys: &str, action: impl Action, context: Option<&str>, cx: &App)
     });
     KeyBinding::load(keys, Box::new(action), context, false, None, cx)
         .unwrap_or_else(|error| panic!("{keys}: {error}"))
+}
+
+/// Have Cut, Copy and Paste shown by the keys people know them by. Called
+/// once from `main`, after `gpui_component::init`.
+///
+/// Off macOS the library also binds them to Shift+Delete, Ctrl+Insert and
+/// Shift+Insert, since 1.1, and a menu or a tooltip shows the binding that
+/// was made last: Paste read "Shift+Insert". Made again here, the known ones
+/// are the last; the others go on working.
+pub fn show_the_known_editing_keys(cx: &mut App) {
+    cx.bind_keys([
+        binding("secondary-x", Cut, Some("Input"), cx),
+        binding("secondary-c", Copy, Some("Input"), cx),
+        binding("secondary-v", Paste, Some("Input"), cx),
+    ]);
 }
 
 /// What goes between the keys of a chord when nobody asks for anything.
@@ -154,6 +170,33 @@ mod tests {
 
     fn stroke(text: &'static str) -> Keystroke {
         Keystroke::parse(text).unwrap_or_else(|error| panic!("{text}: {error}"))
+    }
+
+    /// The key a menu shows for Cut, Copy and Paste is Ctrl (⌘ on macOS)
+    /// with X, C and V, whatever else the library binds them to.
+    #[gpui::test]
+    fn cut_copy_and_paste_are_shown_by_their_known_keys(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        cx.update(show_the_known_editing_keys);
+        let cx = cx.add_empty_window();
+        cx.update(|window, cx| {
+            let commands: [(Box<dyn Action>, &str); 3] = [
+                (Box::new(Cut), "x"),
+                (Box::new(Copy), "c"),
+                (Box::new(Paste), "v"),
+            ];
+            for (command, key) in commands {
+                let context = gpui::KeyContext::parse("Input").expect("a context");
+                let shown = window
+                    .highest_precedence_binding_for_action_in_context(command.as_ref(), context)
+                    .unwrap_or_else(|| panic!("{} has no key", command.name()));
+                let [stroke] = shown.keystrokes() else {
+                    panic!("{} is a sequence of keys", command.name());
+                };
+                assert_eq!(stroke.key(), key, "{}", command.name());
+                assert_eq!(*stroke.modifiers(), Modifiers::secondary_key(cx));
+            }
+        });
     }
 
     /// Every chord this application can paint, so the assertions below

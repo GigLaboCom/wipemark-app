@@ -13,7 +13,9 @@
 //! preference is applied inside the window builder rather than next to
 //! the other globals.
 
-use gpui::{App, Window};
+use std::rc::Rc;
+
+use gpui::{font, App, Window};
 use gpui_component::{Theme, ThemeMode};
 use wipemark_i18n::{t, Message};
 
@@ -131,9 +133,101 @@ impl ThemePreference {
     }
 }
 
+/// Give the theme the desktop's own font, as GPUI finds it. Called once
+/// from `main`, right after `gpui_component::init`.
+///
+/// Left to itself gpui-component (since 1.1) passes over a system font whose
+/// bold is not a face of its own and takes the next common one: Ubuntu's is
+/// a variable font, so on Ubuntu every window would be in DejaVu Sans. A
+/// theme that names its font is not asked again.
+pub fn keep_the_desktop_font(cx: &mut App) {
+    let system = font(".SystemUIFont");
+    let text = cx.text_system();
+    let family = text
+        .get_font_for_id(text.resolve_font(&system))
+        .map_or(system.family, |found| found.family);
+    Theme::update(cx, |theme| theme.font_family = family);
+}
+
+/// Leave the editors (Compare) on the field's own ground, with no band on
+/// the caret's line. Called once from `main`, right after
+/// `gpui_component::init`.
+///
+/// The library's two themes name a ground, a band and a colour for
+/// invisibles of their own, which it did not read in a build without
+/// tree-sitter, ours, before 1.1. A band on each pane's caret line would
+/// stand among the marks of the lines that differ. Taken out of both themes
+/// rather than of the one on screen, so a change of appearance keeps it.
+pub fn keep_the_editors_ground(cx: &mut App) {
+    let theme = Theme::global_mut(cx);
+    for config in [&mut theme.light_theme, &mut theme.dark_theme] {
+        if let Some(style) = &mut Rc::make_mut(config).highlight {
+            style.editor_background = None;
+            style.editor_active_line = None;
+            style.editor_invisible = None;
+        }
+    }
+    let mode = theme.mode;
+    Theme::change(mode, None, cx);
+}
+
 #[cfg(test)]
 mod tests {
     use super::ThemePreference;
+
+    /// D894: the editors are painted on the field's ground with no band on
+    /// the caret's line, in both themes, whichever comes after the other.
+    #[gpui::test]
+    fn the_editors_keep_the_field_s_ground(cx: &gpui::TestAppContext) {
+        use gpui_component::ActiveTheme as _;
+
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            super::keep_the_editors_ground(cx);
+            let named = |cx: &gpui::App| {
+                let style = &cx.theme().highlight_theme.style;
+                [
+                    style.editor_background,
+                    style.editor_active_line,
+                    style.editor_invisible,
+                ]
+            };
+            assert_eq!(named(cx), [None; 3], "as the application starts");
+            for theme in [
+                ThemePreference::Dark,
+                ThemePreference::Light,
+                ThemePreference::Dark,
+            ] {
+                theme.apply(None, cx);
+                assert_eq!(named(cx), [None; 3], "{theme:?}");
+            }
+        });
+    }
+
+    /// D892: the windows are in the font the desktop is, whatever faces it
+    /// has — also after a change of appearance, which loads the theme anew.
+    /// With the machine's real fonts.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_windows_keep_the_desktop_s_own_font() {
+        use gpui_component::ActiveTheme as _;
+
+        let mut cx = crate::footage::context();
+        let desktop = cx.update(|cx| {
+            let text = cx.text_system();
+            text.get_font_for_id(text.resolve_font(&gpui::font(".SystemUIFont")))
+                .map(|found| found.family)
+        });
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            super::keep_the_desktop_font(cx);
+        });
+        let named = cx.update(|cx| cx.theme().font_family.clone());
+        assert_eq!(Some(named), desktop);
+        cx.update(|cx| ThemePreference::Dark.apply(None, cx));
+        let named = cx.update(|cx| cx.theme().font_family.clone());
+        assert_eq!(Some(named), desktop, "after a change of appearance");
+    }
 
     /// Three buttons wearing one glyph are three buttons with a
     /// decoration where their icon should be — the segmented control

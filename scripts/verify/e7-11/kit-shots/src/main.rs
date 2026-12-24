@@ -1,6 +1,6 @@
 //! gpui-kit's editor spacers example and its Editor Diff story, drawn into PNGs
 //! by GPUI's headless renderer with no display (E7-11). The two views are the
-//! submodule's own sources, included by `build.rs`; this file only opens them,
+//! checkout's own sources, included by `build.rs`; this file only opens them,
 //! turns the wrap, scrolls, and saves what a window would show. See
 //! `../kit-shots.sh` for what it is for and how it is run.
 //!

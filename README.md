@@ -506,7 +506,6 @@ view.
 
 ```sh
 git clone https://github.com/GigLaboCom/wipemark-app.git && cd wipemark-app
-git submodule sync --recursive && git submodule update --init --recursive
 
 cargo run -p wipemark-app             # the windows (binary: wipemark)
 cargo run -p wipemark-cli -- --help   # the command line

@@ -228,6 +228,26 @@ mod tests {
         }
     }
 
+    /// The editor's search panel (Compare) asks for its glyphs by
+    /// gpui-component's own names; one this directory does not ship is a
+    /// blank control. `WholeWord` came with 1.1 (D893).
+    #[test]
+    fn every_glyph_of_the_search_panel_is_shipped() {
+        use gpui_component::{IconName, IconNamed as _};
+        for name in [
+            IconName::CaseSensitive,
+            IconName::WholeWord,
+            IconName::Replace,
+            IconName::ChevronLeft,
+            IconName::ChevronRight,
+            IconName::Close,
+        ] {
+            let path = name.path();
+            let found = WipemarkAssets.load(&path).ok().flatten();
+            assert!(found.is_some(), "{path} is not shipped: a blank control");
+        }
+    }
+
     #[test]
     fn every_icon_paints_with_current_color() {
         // The one property `Icon::color` depends on. A promoted SVG with

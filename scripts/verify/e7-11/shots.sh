@@ -105,7 +105,8 @@ if [ -n "${BASE:-}" ]; then
     WORK=$(mktemp -d /tmp/wpshots.XXXXXX)
     git -C "$ROOT" worktree add -q "$WORK/tree" "$BASE"
     trap 'git -C "$ROOT" worktree remove --force "$WORK/tree"; rm -rf "$WORK"' EXIT
-    git -C "$WORK/tree" submodule update --init -q --reference "$ROOT/vendor/gpui-component"
+    # A commit from before D891 has gpui-component as a submodule.
+    git -C "$WORK/tree" submodule update --init -q
     mkdir -p "$WORK/tree/fixtures/compare"
     cp -r "$ROOT/fixtures/compare/long-paragraphs" "$WORK/tree/fixtures/compare/"
     python3 - "$ROOT" "$WORK/tree" <<'EOF'

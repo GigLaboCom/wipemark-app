@@ -1,13 +1,13 @@
 diff --git a/src/linux/platform.rs b/src/linux/platform.rs
-index 2308df1..1fc7293 100644
+index f5d8bcc..bd9ac98 100644
 --- a/src/linux/platform.rs
 +++ b/src/linux/platform.rs
 @@ -1,3 +1,4 @@
-+// Modified by GigLabo and Denis Esakov, 2026-10-12: a dragged text is read and handed over as a private drop file, and drag types are ranked by name (vendor/gpui-pre-linux.patch).
++// Modified by GigLabo and Denis Esakov, 2026-10-12: a dragged text is read and handed over as a private drop file, and drag types are ranked by name (vendor/gpui_platform_linux.patch).
  use std::{
      cell::RefCell,
      env,
-@@ -1369,6 +1370,202 @@ pub(super) fn read_fd_with_timeout(
+@@ -1365,6 +1366,202 @@ pub(super) fn read_fd_with_timeout(
      }
  }
  
@@ -210,7 +210,7 @@ index 2308df1..1fc7293 100644
  #[cfg(any(feature = "wayland", feature = "x11"))]
  pub(super) const DEFAULT_CURSOR_ICON_NAME: &str = "left_ptr";
  
-@@ -1933,6 +2130,95 @@ mod tests {
+@@ -1931,6 +2128,95 @@ mod tests {
          }
      }
  
@@ -303,19 +303,19 @@ index 2308df1..1fc7293 100644
 +        }
 +    }
 +
-     #[cfg(any(feature = "wayland", feature = "x11"))]
+     #[cfg(feature = "wayland")]
      mod read_fd_with_timeout {
          use super::super::{PIPE_READ_TIMEOUT, read_fd_with_timeout};
 diff --git a/src/linux/wayland/client.rs b/src/linux/wayland/client.rs
-index 955e8a4..7226672 100644
+index 8b509e8..93be1e7 100644
 --- a/src/linux/wayland/client.rs
 +++ b/src/linux/wayland/client.rs
 @@ -1,3 +1,4 @@
-+// Modified by GigLabo and Denis Esakov, 2026-10-12, 2026-10-16 and 2026-11-18: a file dropped before its file list is read is delivered, not lost; a dragged text is delivered as a private drop file; the offer's types are ranked by name; a picture written to the clipboard is offered as that picture; the desktop's button layout reaches the windows outside the client's borrow (vendor/gpui-pre-linux.patch).
++// Modified by GigLabo and Denis Esakov, 2026-10-12, 2026-10-16 and 2026-11-18: a file dropped before its file list is read is delivered, not lost; a dragged text is delivered as a private drop file; the offer's types are ranked by name; a picture written to the clipboard is offered as that picture; the desktop's button layout reaches the windows outside the client's borrow (vendor/gpui_platform_linux.patch).
  use std::{
      cell::{RefCell, RefMut},
      hash::Hash,
-@@ -21,7 +22,6 @@ use calloop_wayland_source::WaylandSource;
+@@ -22,7 +23,6 @@ use calloop_wayland_source::WaylandSource;
  use filedescriptor::Pipe;
  use gpui_util::{ResultExt as _, collections::FxHashMap};
  use http_client::Url;
@@ -323,7 +323,7 @@ index 955e8a4..7226672 100644
  use wayland_backend::client::ObjectId;
  use wayland_backend::protocol::WEnum;
  use wayland_client::event_created_child;
-@@ -87,10 +87,11 @@ use super::{
+@@ -88,10 +88,11 @@ use super::{
  };
  
  use crate::linux::{
@@ -339,7 +339,7 @@ index 955e8a4..7226672 100644
      wayland::{
          clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, TEXT_MIME_TYPES},
          cursor::Cursor,
-@@ -425,10 +426,16 @@ struct DragState<DataOffer = wl_data_offer::WlDataOffer, Window = WaylandWindowS
+@@ -427,10 +428,16 @@ struct DragState<DataOffer = wl_data_offer::WlDataOffer, Window = WaylandWindowS
      window: Option<Window>,
      position: Point<Pixels>,
      uri_read_generation: u64,
@@ -356,7 +356,7 @@ index 955e8a4..7226672 100644
          self.invalidate_uri_read();
          self.uri_read_generation
      }
-@@ -463,7 +470,12 @@ where
+@@ -465,7 +472,12 @@ where
      Window: Clone,
  {
      fn handle_leave(&mut self) -> Option<(Window, PlatformInput)> {
@@ -369,7 +369,7 @@ index 955e8a4..7226672 100644
          let window = self.window.clone()?;
          let data_offer = self.data_offer.clone()?;
          data_offer.destroy();
-@@ -473,9 +485,18 @@ where
+@@ -475,9 +487,18 @@ where
      }
  
      fn handle_drop(&mut self) -> Option<(Window, PlatformInput)> {
@@ -388,7 +388,7 @@ index 955e8a4..7226672 100644
          data_offer.finish();
          data_offer.destroy();
          self.data_offer = None;
-@@ -509,6 +530,32 @@ where
+@@ -511,6 +532,32 @@ where
              PlatformInput::FileDrop(FileDropEvent::Entered { position, paths }),
          ))
      }
@@ -421,7 +421,7 @@ index 955e8a4..7226672 100644
  }
  
  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-@@ -1093,6 +1140,8 @@ impl WaylandConnection {
+@@ -1096,6 +1143,8 @@ impl WaylandConnection {
                  window: None,
                  position: Point::default(),
                  uri_read_generation: 0,
@@ -430,7 +430,7 @@ index 955e8a4..7226672 100644
              },
              external_drag: None,
              click: ClickState {
-@@ -1174,10 +1223,12 @@ impl WaylandConnection {
+@@ -1177,10 +1226,12 @@ impl WaylandConnection {
                              let layout = WindowButtonLayout::parse(&layout_str)
                                  .log_err()
                                  .unwrap_or_else(WindowButtonLayout::linux_default);
@@ -447,7 +447,7 @@ index 955e8a4..7226672 100644
                                  window.set_button_layout();
                              }
                          }
-@@ -1487,6 +1538,10 @@ impl WaylandConnection {
+@@ -1490,6 +1541,10 @@ impl WaylandConnection {
              return;
          };
          if state.mouse_focused_window.is_some() || state.keyboard_focused_window.is_some() {
@@ -458,7 +458,7 @@ index 955e8a4..7226672 100644
              state.clipboard.set(item);
              let Some(serial) = state.serial_tracker.selection_serial() else {
                  log::warn!(
-@@ -1496,8 +1551,13 @@ impl WaylandConnection {
+@@ -1499,8 +1554,13 @@ impl WaylandConnection {
              };
              let data_source = data_device_manager
                  .create_data_source(&state.globals.qh, DataSourceKind::Clipboard);
@@ -474,7 +474,7 @@ index 955e8a4..7226672 100644
              }
              data_source.offer(state.clipboard.self_mime());
              data_device.set_selection(Some(&data_source), serial.as_raw());
-@@ -2905,22 +2965,43 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
+@@ -2933,22 +2993,43 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                          return;
                      };
                      let uri_read_generation = state.drag.begin_uri_read();
@@ -524,7 +524,7 @@ index 955e8a4..7226672 100644
  
                      let this = this.clone();
                      state
-@@ -2929,59 +3010,61 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
+@@ -2957,59 +3038,61 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                          .foreground_executor
                          .clone()
                          .spawn(async move {
@@ -606,7 +606,7 @@ index 955e8a4..7226672 100644
  
                  let input = PlatformInput::FileDrop(FileDropEvent::Pending { position });
                  drop(state);
-@@ -3200,6 +3283,8 @@ impl Dispatch<XdgDialogV1, ()> for WaylandClientStatePtr {
+@@ -3228,6 +3311,8 @@ impl Dispatch<XdgDialogV1, ()> for WaylandClientStatePtr {
  mod tests {
      use std::cell::Cell;
  
@@ -615,7 +615,7 @@ index 955e8a4..7226672 100644
      use super::*;
  
      #[test]
-@@ -3243,6 +3328,8 @@ mod tests {
+@@ -3332,6 +3417,8 @@ mod tests {
              window: None,
              position: Point::default(),
              uri_read_generation: 0,
@@ -624,7 +624,7 @@ index 955e8a4..7226672 100644
          }
      }
  
-@@ -3289,28 +3376,198 @@ mod tests {
+@@ -3378,28 +3465,198 @@ mod tests {
          assert!(drag.window.is_none());
      }
  
@@ -828,11 +828,11 @@ index 955e8a4..7226672 100644
      fn stale_completion_preserves_newer_drag_destination() {
          let mut drag = drag_state();
 diff --git a/src/linux/wayland/clipboard.rs b/src/linux/wayland/clipboard.rs
-index 86dc7da..5cba249 100644
+index 86dc7da..1404abb 100644
 --- a/src/linux/wayland/clipboard.rs
 +++ b/src/linux/wayland/clipboard.rs
 @@ -1,3 +1,4 @@
-+// Modified by GigLabo and Denis Esakov, 2026-10-12 and 2026-10-16: a drag reads which types its offer has; a picture written to the clipboard is sent as that picture (vendor/gpui-pre-linux.patch).
++// Modified by GigLabo and Denis Esakov, 2026-10-12 and 2026-10-16: a drag reads which types its offer has; a picture written to the clipboard is sent as that picture (vendor/gpui_platform_linux.patch).
  use std::{
      fs::File,
      io::{ErrorKind, Write},
@@ -861,11 +861,11 @@ index 86dc7da..5cba249 100644
          }
      }
 diff --git a/src/linux/x11/client.rs b/src/linux/x11/client.rs
-index c5dae36..96cc2cb 100644
+index 044fee8..edd3698 100644
 --- a/src/linux/x11/client.rs
 +++ b/src/linux/x11/client.rs
 @@ -1,16 +1,15 @@
-+// Modified by GigLabo and Denis Esakov, 2026-10-12, 2026-10-16 and 2026-11-18: a file dropped before its file list is read is delivered, not lost; a dragged text is delivered as a private drop file; a refused type falls back to the next, and the drop is placed where XdndPosition says; a picture written to the clipboard is offered as that picture; the desktop's button layout reaches the windows outside the client's borrow (vendor/gpui-pre-linux.patch).
++// Modified by GigLabo and Denis Esakov, 2026-10-12, 2026-10-16 and 2026-11-18: a file dropped before its file list is read is delivered, not lost; a dragged text is delivered as a private drop file; a refused type falls back to the next, and the drop is placed where XdndPosition says; a picture written to the clipboard is offered as that picture; the desktop's button layout reaches the windows outside the client's borrow (vendor/gpui_platform_linux.patch).
  use anyhow::{Context as _, anyhow};
  use ashpd::WindowIdentifier;
  use calloop::{
@@ -1717,11 +1717,11 @@ index c5dae36..96cc2cb 100644
 +    }
  }
 diff --git a/src/linux/x11/clipboard.rs b/src/linux/x11/clipboard.rs
-index 5517a0c..d486a85 100644
+index 5517a0c..ff9907a 100644
 --- a/src/linux/x11/clipboard.rs
 +++ b/src/linux/x11/clipboard.rs
 @@ -1,3 +1,4 @@
-+// Modified by GigLabo and Denis Esakov, 2026-10-16: a picture written to the clipboard is offered under its own type (vendor/gpui-pre-linux.patch).
++// Modified by GigLabo and Denis Esakov, 2026-10-16: a picture written to the clipboard is offered under its own type (vendor/gpui_platform_linux.patch).
  /*
   * Copyright 2022 - 2025 Zed Industries, Inc.
   * License: Apache-2.0

@@ -1,7 +1,7 @@
 # The harness `../kit-shots.sh` builds and runs: gpui-kit's editor spacers
 # example and its Editor Diff story drawn into PNGs with no display (E7-11).
 # Its own workspace, so the repository's never builds it; no part of the
-# product. The kit comes from the submodule as this branch pins it.
+# product. The kit is a checkout made by hand; `../kit-shots.sh` says which.
 [package]
 name = "e7-11-kit-shots"
 version = "0.0.0"

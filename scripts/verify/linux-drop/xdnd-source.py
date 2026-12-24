@@ -8,7 +8,7 @@ What it is for, and who asked
     x11/client.rs): it asks for the dragged file list on XdndPosition and
     creates its drag only when SelectionNotify brings the list back, so an
     XdndDrop that arrives first finds no drag, and the late list then leaves
-    a stale one behind. The fix is carried in vendor/gpui-pre-linux (D620,
+    a stale one behind. The fix is carried in vendor/gpui_platform_linux (D620,
     dev/architecture/gpui-pin.md). This script is the drag source the live
     check needs: no xdotool, no dragon and no python-xlib exist on the
     owner's host, and nothing may send input to the owner's own display, so
