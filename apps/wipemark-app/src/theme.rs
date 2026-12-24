@@ -13,6 +13,8 @@
 //! preference is applied inside the window builder rather than next to
 //! the other globals.
 
+use std::rc::Rc;
+
 use gpui::{font, App, Window};
 use gpui_component::{Theme, ThemeMode};
 use wipemark_i18n::{t, Message};
@@ -147,9 +149,60 @@ pub fn keep_the_desktop_font(cx: &mut App) {
     Theme::update(cx, |theme| theme.font_family = family);
 }
 
+/// Leave the editors (Compare) on the field's own ground, with no band on
+/// the caret's line. Called once from `main`, right after
+/// `gpui_component::init`.
+///
+/// The library's two themes name a ground, a band and a colour for
+/// invisibles of their own, which it did not read in a build without
+/// tree-sitter, ours, before 1.1. A band on each pane's caret line would
+/// stand among the marks of the lines that differ. Taken out of both themes
+/// rather than of the one on screen, so a change of appearance keeps it.
+pub fn keep_the_editors_ground(cx: &mut App) {
+    let theme = Theme::global_mut(cx);
+    for config in [&mut theme.light_theme, &mut theme.dark_theme] {
+        if let Some(style) = &mut Rc::make_mut(config).highlight {
+            style.editor_background = None;
+            style.editor_active_line = None;
+            style.editor_invisible = None;
+        }
+    }
+    let mode = theme.mode;
+    Theme::change(mode, None, cx);
+}
+
 #[cfg(test)]
 mod tests {
     use super::ThemePreference;
+
+    /// D894: the editors are painted on the field's ground with no band on
+    /// the caret's line, in both themes, whichever comes after the other.
+    #[gpui::test]
+    fn the_editors_keep_the_field_s_ground(cx: &gpui::TestAppContext) {
+        use gpui_component::ActiveTheme as _;
+
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            super::keep_the_editors_ground(cx);
+            let named = |cx: &gpui::App| {
+                let style = &cx.theme().highlight_theme.style;
+                [
+                    style.editor_background,
+                    style.editor_active_line,
+                    style.editor_invisible,
+                ]
+            };
+            assert_eq!(named(cx), [None; 3], "as the application starts");
+            for theme in [
+                ThemePreference::Dark,
+                ThemePreference::Light,
+                ThemePreference::Dark,
+            ] {
+                theme.apply(None, cx);
+                assert_eq!(named(cx), [None; 3], "{theme:?}");
+            }
+        });
+    }
 
     /// D892: the windows are in the font the desktop is, whatever faces it
     /// has — also after a change of appearance, which loads the theme anew.

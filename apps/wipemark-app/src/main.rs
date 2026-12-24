@@ -1749,6 +1749,8 @@ fn main() -> std::process::ExitCode {
             gpui_component::init(cx);
             // Ctrl+V in the editors' menus, not Shift+Insert.
             keys::show_the_known_editing_keys(cx);
+            // Compare on the field's ground, not the library's (D894).
+            theme::keep_the_editors_ground(cx);
             // Before the first window, and before the library looks for one
             // itself (D892).
             theme::keep_the_desktop_font(cx);
