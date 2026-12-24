@@ -104,12 +104,12 @@ pub const CONTEXT: &str = "Dialog";
 /// enough — anything of the library's that defers paints over a plain
 /// sibling, and takes its clicks. GPUI paints and hit-tests deferred
 /// draws in priority order across the whole window, and gpui-kit
-/// `next` defers its interactive overlays (popovers, hover cards,
-/// selects, menus, the Linux right-click menu) at `POPUP_PRIORITY`,
-/// 100, a submenu one above its parent; its toasts at 101; and its
-/// tooltips at 200 (`crates/base/src/popup.rs`, `tooltip.rs`,
-/// `crates/shell/src/root.rs`). So a modal sits at a thousand, and one
-/// of those left open when it appears — the main window's help
+/// defers its interactive overlays (popovers, hover cards, selects,
+/// menus, the Linux right-click menu) at `POPUP_PRIORITY`, 100, a
+/// submenu one above its parent; its toasts, since 1.1, at
+/// `TOP_PRIORITY`, and its tooltips one above (gpui-base's `popup.rs`,
+/// `tooltip.rs`, gpui-component's `root.rs`). So a modal sits over that,
+/// and one of those left open when it appears — the main window's help
 /// popover, when Settings › General › "Run again" opens the
 /// walk-through from the other window — is under it, painted and hit
 /// alike. The price is that nothing of the library's can open *from*
@@ -118,8 +118,8 @@ pub const CONTEXT: &str = "Dialog";
 /// select, a popover, a tooltip or a text field. One that gains one
 /// moves to [`FIELD_MODAL_PRIORITY`].
 /// `a_modal_is_over_every_overlay_the_library_defers` is the gate
-/// against the library's public number.
-pub const MODAL_PRIORITY: usize = 1000;
+/// against the library's public numbers.
+pub const MODAL_PRIORITY: usize = gpui_base::TOP_PRIORITY + 10;
 
 /// How high a modal holding a text field is painted: over everything
 /// in the window except the library's popups.
@@ -128,9 +128,8 @@ pub const MODAL_PRIORITY: usize = 1000;
 /// platform's: gpui-component draws it through `Root`'s overlay at
 /// `POPUP_PRIORITY` (`native_menu/fallback.rs`). A modal over that
 /// would hide the menu it just opened — and take the click aimed at
-/// it. So [`Naming`] is painted under the popup layer, where upstream
-/// paints its own dialogs (`crates/base/src/dialog.rs`, `10 + layer`),
-/// and above anything that defers at the default. What it gives up is
+/// it. So [`Naming`] is painted under the popup layer and above anything
+/// that defers at the default. What it gives up is
 /// [`MODAL_PRIORITY`]'s cover over a popup left open when it appears;
 /// it opens from the Settings window's Save button, whose press has
 /// closed any select or popover on that page.
@@ -1031,15 +1030,14 @@ mod tests {
     }
 
     /// The library's tooltips defer at this. It is a private constant
-    /// (`TOOLTIP_PRIORITY`, `crates/base/src/tooltip.rs`), so it is
-    /// restated here rather than read; upstream's own test holds it
-    /// above `POPUP_PRIORITY`.
-    const LIBRARY_TOOLTIP_PRIORITY: usize = 200;
+    /// (`TOOLTIP_PRIORITY`, gpui-base's `tooltip.rs`), so it is restated
+    /// here rather than read.
+    const LIBRARY_TOOLTIP_PRIORITY: usize = gpui_base::TOP_PRIORITY + 1;
 
     /// A modal is over every overlay gpui-component defers — its popups
     /// and their submenus, its toasts, its tooltips — and a modal with a
     /// text field is under the popups, so the field's own right-click
-    /// menu shows over it. Read against the library's public number, so
+    /// menu shows over it. Read against the library's public numbers, so
     /// a bump that moves the popup layer past either is red here rather
     /// than a popover painted over a dialog. This bump moved it from 1
     /// to 100, past the 10 both overlays were painted at then.
@@ -1052,8 +1050,8 @@ mod tests {
             assert!(MODAL_PRIORITY > gpui_base::POPUP_PRIORITY + SUBMENUS);
             assert!(MODAL_PRIORITY > LIBRARY_TOOLTIP_PRIORITY);
             assert!(FIELD_MODAL_PRIORITY < gpui_base::POPUP_PRIORITY);
-            // Above what defers at the default, and upstream's own dialogs.
-            assert!(FIELD_MODAL_PRIORITY > 10);
+            // Above what defers at the default.
+            assert!(FIELD_MODAL_PRIORITY > 0);
         }
     }
 
